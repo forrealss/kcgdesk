@@ -270,6 +270,14 @@ func (p *Portal) PointerButton(button int32, pressed bool) error {
 	return p.obj.Call(ifaceRD+".NotifyPointerButton", 0, p.session, noOpts, button, boolState(pressed)).Err
 }
 
+// PointerAxis: scroll halus dalam satuan piksel (dari geser dua jari di HP).
+// finish=true menandai jari diangkat, supaya aplikasi GTK melanjutkan scroll
+// secara kinetik seperti di touchpad.
+func (p *Portal) PointerAxis(dx, dy float64, finish bool) error {
+	opts := map[string]dbus.Variant{"finish": dbus.MakeVariant(finish)}
+	return p.obj.Call(ifaceRD+".NotifyPointerAxis", 0, p.session, opts, dx, dy).Err
+}
+
 // axis 0 = vertikal, 1 = horizontal; steps positif = bawah/kanan.
 func (p *Portal) PointerAxisDiscrete(axis uint32, steps int32) error {
 	return p.obj.Call(ifaceRD+".NotifyPointerAxisDiscrete", 0, p.session, noOpts, axis, steps).Err

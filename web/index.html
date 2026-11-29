@@ -2,13 +2,14 @@
 <html lang="id">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>desk</title>
 <style>
   :root {
     --bg: #0b0c0e;
     --bar: #15171a;
-    --line: #23262b;
+    --panel: #1a1d21;
+    --line: #2a2e34;
     --text: #e7e9ec;
     --muted: #8b919a;
     --ok: #3ecf8e;
@@ -17,12 +18,20 @@
     --accent: #6ea8fe;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
     font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif; }
-  #app { display: flex; flex-direction: column; height: 100%; background: var(--bg); }
-  #bar { display: flex; align-items: center; gap: 16px; padding: 8px 14px;
-    background: var(--bar); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-  .brand { display: flex; align-items: center; gap: 8px; }
+  #app { display: flex; flex-direction: column; height: 100%; min-width: 0; background: var(--bg); }
+  button { font: inherit; color: var(--text); background: transparent; border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 10px; cursor: pointer; touch-action: manipulation; white-space: nowrap; }
+  button:hover { background: #1f2227; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #0b0c0e; font-weight: 600; }
+  button.on { border-color: var(--accent); color: var(--accent); }
+  button.locked { background: var(--accent); border-color: var(--accent); color: #0b0c0e; font-weight: 600; }
+
+  /* bar atas */
+  #bar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; min-height: 40px;
+    background: var(--bar); border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .brand strong { font-weight: 650; letter-spacing: .02em; }
   #dot { width: 8px; height: 8px; border-radius: 50%; background: var(--wait); }
   #dot[data-state="ok"] { background: var(--ok); }
@@ -32,31 +41,76 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #kbd { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
   #kbd.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
-  .actions { display: flex; gap: 8px; }
-  button { font: inherit; color: var(--text); background: transparent; border: 1px solid var(--line);
-    border-radius: 6px; padding: 5px 10px; cursor: pointer; }
-  button:hover { background: #1d2024; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #0b0c0e; font-weight: 600; }
+  /* jendela sempit: tombol jadi strip yang bisa digeser, bukan meluap ke samping */
+  .actions { display: flex; gap: 6px; min-width: 0; margin-left: auto; overflow-x: auto; scrollbar-width: none; }
+  .actions::-webkit-scrollbar { display: none; }
+  .actions button { flex: 0 0 auto; }
+  @media (max-width: 760px) { #stats, #kbd { display: none; } }
+
+  /* layar remote */
   #stage { position: relative; flex: 1; min-height: 0; outline: none; cursor: crosshair; overflow: hidden;
-    touch-action: none; -webkit-user-select: none; user-select: none; }
-  /* textarea tersembunyi untuk memanggil keyboard HP; font 16px mencegah iOS auto-zoom */
-  #ime { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0;
-    font-size: 16px; resize: none; }
-  @media (pointer: coarse) { #kbd { display: none; } }
-  #video { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; background: #000; }
+    touch-action: none; -webkit-user-select: none; user-select: none; background: #000; }
+  #video { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; transform-origin: 0 0; }
+  #toast { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 6px 12px; border-radius: 999px;
+    background: rgba(21,23,26,.92); border: 1px solid var(--line); pointer-events: none; white-space: nowrap; }
   #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    padding: 16px; background: rgba(11, 12, 14, .82); text-align: center; cursor: default; }
-  #overlay[hidden] { display: none; }
+    padding: 16px; background: rgba(11, 12, 14, .82); text-align: center; cursor: default; touch-action: auto; }
+  [hidden] { display: none !important; }
   .card { max-width: 380px; width: 100%; }
   .card p { color: var(--muted); margin: 8px 0 16px; }
   .card form { display: flex; gap: 8px; }
-  .card input { flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--bg);
+  .card input { flex: 1; min-width: 0; font: inherit; font-size: 16px; color: var(--text); background: var(--bg);
     border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
   .card input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .card .remember { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px;
+    color: var(--muted); cursor: pointer; }
+  .card .remember input { flex: none; width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--accent); }
   .spinner { width: 22px; height: 22px; margin: 0 auto 10px; border-radius: 50%;
     border: 2px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  :fullscreen #bar { display: none; }
+
+  /* HP: baris tombol khusus dan bar bawah */
+  #keys { background: var(--bar); border-top: 1px solid var(--line); padding: 6px 8px; }
+  .keyrow { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+  .keyrow::-webkit-scrollbar { display: none; }
+  .keyrow + .keyrow { margin-top: 6px; }
+  .keyrow button { flex: 0 0 auto; min-width: 46px; padding: 9px 10px; }
+  .keyrow .sep { flex: 0 0 1px; background: var(--line); margin: 4px 2px; }
+  #mbar { display: flex; gap: 6px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); background: var(--bar);
+    border-top: 1px solid var(--line); }
+  #mbar button { flex: 1 1 0; min-width: 0; padding: 10px 4px; overflow: hidden; text-overflow: ellipsis; }
+
+  /* panel menu */
+  #sheet { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+    padding: 16px; background: rgba(0,0,0,.5); }
+  .panel { width: 100%; max-width: 440px; max-height: 82vh; overflow: auto; padding: 14px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+  .panel header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+  .panel header strong { font-size: 15px; }
+  .panel h3 { margin: 16px 0 8px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
+  .panel .note { color: var(--muted); margin: 10px 0 0; }
+  .opts { display: grid; gap: 6px; }
+  .opts.two { grid-template-columns: 1fr 1fr; }
+  .opts button, .grid button { text-align: left; padding: 9px 12px; white-space: normal; }
+  .opts button small, .grid button small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .opts button.on small { color: color-mix(in srgb, var(--accent) 70%, var(--muted)); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
+  .gest { width: 100%; border-collapse: collapse; }
+  .gest td { padding: 7px 4px; border-top: 1px solid var(--line); vertical-align: top; }
+  .gest td:first-child { color: var(--muted); width: 50%; }
+  .panel textarea { width: 100%; min-height: 130px; resize: vertical; padding: 8px 10px; font: 16px/1.4 system-ui, sans-serif;
+    color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  .panel .row { display: flex; justify-content: flex-end; margin-top: 10px; }
+  .panel input[type=range] { width: 100%; accent-color: var(--accent); }
+
+  body.touch .desk-only, body:not(.touch) .touch-only { display: none !important; }
+  body.touch #sheet { align-items: flex-end; padding: 0; }
+  body.touch .panel { max-width: none; max-height: 78vh; border-radius: 14px 14px 0 0;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+
+  /* textarea tersembunyi untuk memanggil keyboard HP; font 16px mencegah iOS auto-zoom */
+  #ime { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0;
+    font-size: 16px; resize: none; }
 </style>
 </head>
 <body>
@@ -64,29 +118,67 @@
   <header id="bar">
     <div class="brand"><span id="dot"></span><strong>desk</strong><span id="status">Menghubungkan…</span></div>
     <div id="stats"></div>
-    <span id="kbd" title="Klik layar untuk mengirim keyboard ke Ubuntu">Keyboard: lokal</span>
-    <div class="actions">
-      <button id="kb" type="button" hidden>Keyboard</button>
-      <button id="fs" type="button">Layar penuh</button>
-      <button id="reconnect" type="button">Sambung ulang</button>
+    <span id="kbd" class="desk-only" title="Klik layar untuk mengirim keyboard ke Ubuntu">Keyboard: lokal</span>
+    <div class="actions desk-only">
+      <button type="button" data-sheet="quality">Kualitas</button>
+      <button type="button" data-sheet="view">Tampilan</button>
+      <button type="button" data-sheet="shortcuts">Pintasan</button>
+      <button type="button" data-sheet="text">Kirim teks</button>
+      <button type="button" id="fs">Layar penuh</button>
+      <button type="button" id="reconnect">Sambung ulang</button>
     </div>
   </header>
   <main id="stage" tabindex="0">
     <video id="video" autoplay muted playsinline disablepictureinpicture></video>
+    <div id="toast" hidden></div>
     <div id="overlay" hidden></div>
   </main>
+  <div id="keys" class="touch-only" hidden>
+    <div class="keyrow" id="keyrow"></div>
+    <div class="keyrow" id="fkeys" hidden></div>
+  </div>
+  <nav id="mbar" class="touch-only">
+    <button type="button" id="mode">Mouse</button>
+    <button type="button" id="kb">Keyboard</button>
+    <button type="button" id="keysbtn">Tombol</button>
+    <button type="button" data-sheet="shortcuts">Pintasan</button>
+    <button type="button" data-sheet="menu">Menu</button>
+  </nav>
   <textarea id="ime" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"
     aria-label="Ketik ke Ubuntu"></textarea>
+  <div id="sheet" hidden>
+    <div class="panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <header><strong id="sheet-title"></strong><button type="button" id="sheet-close">Tutup</button></header>
+      <div id="sheet-body"></div>
+    </div>
+  </div>
 </div>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const video = $("video"), stage = $("stage"), overlay = $("overlay");
+const video = $("video"), stage = $("stage"), overlay = $("overlay"), ime = $("ime");
+const touchUI = matchMedia("(pointer: coarse)").matches;
+document.body.classList.toggle("touch", touchUI);
 
-let token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+// Pengaturan per perangkat (aman kalau localStorage diblokir).
+const pref = {
+  get(k, d) { try { const v = localStorage.getItem("desk." + k); return v === null ? d : v; } catch (_) { return d; } },
+  set(k, v) { try { localStorage.setItem("desk." + k, v); } catch (_) {} },
+  del(k) { try { localStorage.removeItem("desk." + k); } catch (_) {} },
+};
+
+// Rahasia akses: token dari URL (mode token, #token=...), atau password yang
+// diketik di form (mode password). Password tidak pernah ditulis ke URL;
+// hanya disimpan di perangkat kalau pengguna mencentang "Ingat".
+let secret = new URLSearchParams(location.hash.slice(1)).get("token") || pref.get("pass", "");
 let pc = null, dc = null, viewerId = null, retryTimer = 0, statsTimer = 0, lastStats = null, connectGen = 0;
 // ?relay=1 memaksa video lewat TURN (untuk menguji jalur relay di VPS).
 const forceRelay = new URLSearchParams(location.search).has("relay");
+let quality = pref.get("quality", "");     // "", hemat, seimbang, tajam
+let mode = pref.get("mode", "mouse");      // HP: mouse (touchpad) atau touch (sentuh langsung)
+let sens = Number(pref.get("sens", "1")) || 1;
+let showStats = pref.get("stats", "1") === "1";
+let remoteW = 0;                           // lebar layar Ubuntu (logis), dikirim agent
 
 // ---------- status & overlay ----------
 function setStatus(text, state) { $("status").textContent = text; $("dot").dataset.state = state; }
@@ -96,24 +188,38 @@ function showMessage(text, spinner = true) {
   overlay.querySelector(".card > div:last-child").textContent = text;
   overlay.hidden = false;
 }
+function hideOverlay() { overlay.hidden = true; }
 
-function askToken(reason) {
+function askPassword(reason) {
   overlay.innerHTML = `<div class="card">
-      <strong>Masukkan token akses</strong>
+      <strong>Masukkan password</strong>
       <p></p>
-      <form><input type="password" autocomplete="off" placeholder="token dari terminal agent" required>
-      <button class="primary">Sambung</button></form></div>`;
-  overlay.querySelector("p").textContent = reason || "Token tercetak di terminal tempat agent desk dijalankan.";
+      <form><input type="password" autocomplete="current-password" placeholder="password desk" required>
+      <button class="primary">Masuk</button></form>
+      <label class="remember"><input type="checkbox"> Ingat di perangkat ini</label></div>`;
+  overlay.querySelector("p").textContent = reason || "Password yang diatur di laptop dengan desk -set-password.";
+  overlay.querySelector(".remember input").checked = pref.get("remember", "0") === "1";
   overlay.hidden = false;
-  setStatus("Butuh token", "bad");
+  setStatus("Butuh password", "bad");
   const form = overlay.querySelector("form");
   form.querySelector("input").focus();
   form.onsubmit = (e) => {
     e.preventDefault();
-    token = form.querySelector("input").value.trim();
-    history.replaceState(null, "", "#token=" + encodeURIComponent(token));
+    secret = form.querySelector("input").value;
+    const remember = overlay.querySelector(".remember input").checked;
+    pref.set("remember", remember ? "1" : "0");
+    if (remember) pref.set("pass", secret); else pref.del("pass");
     connect();
   };
+}
+// Password ditolak (401) atau terlalu sering salah (429): lupakan yang tersimpan,
+// lalu minta lagi dengan pesan dari agent.
+async function rejected(res) {
+  const msg = (await res.text()).trim();
+  secret = "";
+  pref.del("pass");
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search); // buang token lama dari URL
+  askPassword(res.status === 429 && msg ? msg[0].toUpperCase() + msg.slice(1) + "." : "Password salah, coba lagi.");
 }
 
 // ---------- koneksi WebRTC ----------
@@ -144,7 +250,7 @@ function waitIce(conn) {
 async function connect() {
   clearTimeout(retryTimer);
   teardown();
-  if (!token) { askToken(); return; }
+  if (!secret) { askPassword(); return; }
   setStatus("Menghubungkan…", "wait");
   showMessage("Menghubungkan ke agent…");
   const gen = ++connectGen;
@@ -152,9 +258,9 @@ async function connect() {
   // Server STUN/TURN: kosong di LAN; lewat relay berisi TURN di VPS.
   let iceServers = [];
   try {
-    const res = await fetch("config", { headers: { "Authorization": "Bearer " + token } });
+    const res = await fetch("config", { headers: { "Authorization": "Bearer " + secret } });
     if (gen !== connectGen) return;
-    if (res.status === 401) { token = ""; askToken("Token salah. Cek lagi di terminal agent."); return; }
+    if (res.status === 401 || res.status === 429) { await rejected(res); return; }
     if (!res.ok) throw new Error((await res.text()).trim() || res.statusText);
     iceServers = (await res.json()).iceServers || [];
   } catch (err) {
@@ -177,6 +283,13 @@ async function connect() {
   } catch (_) { /* browser lama: biarkan negosiasi default */ }
 
   dc = conn.createDataChannel("input", { ordered: true });
+  dc.onopen = () => { if (quality) send({ t: "q", p: quality }); };
+  dc.onmessage = (e) => {
+    let m;
+    try { m = JSON.parse(e.data); } catch (_) { return; }
+    if (m.t === "size") remoteW = m.w || 0;
+    if (m.t === "q") { quality = m.p; if (sheetName === "quality" || sheetName === "menu") openSheet(sheetName); }
+  };
   conn.ontrack = (e) => {
     video.srcObject = e.streams[0] || new MediaStream([e.track]);
     try { e.receiver.jitterBufferTarget = 0; } catch (_) {}
@@ -201,11 +314,11 @@ async function connect() {
     await waitIce(conn);
     const res = await fetch("offer", {
       method: "POST",
-      headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
+      headers: { "Authorization": "Bearer " + secret, "Content-Type": "application/json" },
       body: JSON.stringify(conn.localDescription),
     });
     if (pc !== conn) return;
-    if (res.status === 401) { teardown(); token = ""; askToken("Token salah. Cek lagi di terminal agent."); return; }
+    if (res.status === 401 || res.status === 429) { teardown(); await rejected(res); return; }
     if (!res.ok) throw new Error((await res.text()).trim() || res.statusText);
     const answer = await res.json();
     if (pc !== conn) return;
@@ -219,8 +332,11 @@ async function connect() {
   }
 }
 
-video.addEventListener("loadeddata", () => { if (pc && pc.connectionState === "connected") overlay.hidden = true; });
-video.addEventListener("resize", () => { if (video.videoWidth) overlay.hidden = true; });
+video.addEventListener("loadeddata", () => { if (pc && pc.connectionState === "connected") hideOverlay(); });
+video.addEventListener("resize", () => {
+  if (video.videoWidth && pc && pc.connectionState === "connected") hideOverlay();
+  clampView(); applyView();
+});
 
 // ---------- statistik ----------
 function startStats() { stopStats(); lastStats = null; statsTimer = setInterval(updateStats, 1000); }
@@ -254,22 +370,260 @@ async function updateStats() {
   $("stats").textContent = parts.join("  ·  ");
 }
 
-// ---------- input ----------
-function send(msg) { if (dc && dc.readyState === "open") dc.send(JSON.stringify(msg)); }
+// ---------- toast & panel menu ----------
+let toastTimer = 0;
+function toast(text) {
+  const t = $("toast");
+  t.textContent = text; t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 1800);
+}
 
-// Koordinat 0..1 di dalam area gambar (memperhitungkan letterbox object-fit: contain).
-function videoPoint(e, clamp = false) {
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  e.append(...kids);
+  return e;
+}
+function option(label, desc, active, onclick) {
+  return el("button", { type: "button", class: active ? "on" : "", onclick }, label, desc ? el("small", { text: desc }) : "");
+}
+
+let sheetName = null;
+function openSheet(name) {
+  const s = SHEETS[name];
+  if (!s) return;
+  releaseAll();
+  sheetName = name;
+  $("sheet-title").textContent = s.title;
+  const body = $("sheet-body");
+  body.replaceChildren();
+  s.build(body);
+  $("sheet").hidden = false;
+}
+function closeSheet() {
+  $("sheet").hidden = true;
+  sheetName = null;
+  if (!touchUI) stage.focus();
+}
+$("sheet").addEventListener("click", (e) => { if (e.target === $("sheet")) closeSheet(); });
+$("sheet-close").onclick = closeSheet;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && sheetName) { e.preventDefault(); closeSheet(); } });
+document.querySelectorAll("[data-sheet]").forEach((b) => { b.onclick = () => openSheet(b.dataset.sheet); });
+
+const QUALITIES = [
+  ["hemat", "Hemat data", "720p · 15 fps · ±1,5 Mbps. Untuk data seluler atau sinyal lemah."],
+  ["seimbang", "Seimbang", "1080p · 30 fps · ±4 Mbps."],
+  ["tajam", "Tajam", "Resolusi asli · 60 fps · ±10 Mbps. Untuk Wi-Fi bagus."],
+];
+function setQuality(id) {
+  quality = id;
+  pref.set("quality", id);
+  send({ t: "q", p: id });
+  toast("Kualitas: " + QUALITIES.find((q) => q[0] === id)[1]);
+  closeSheet();
+}
+function buildQuality(body) {
+  body.append(el("div", { class: "opts" },
+    ...QUALITIES.map(([id, name, desc]) => option(name, desc, quality === id, () => setQuality(id)))));
+}
+
+// Pintasan yang biasanya "dimakan" browser/OS lokal (mis. Super, Alt+Tab).
+const SHORTCUTS = [
+  ["Activities", ["MetaLeft"], "Super"],
+  ["Ganti jendela", ["AltLeft", "Tab"], "Alt+Tab"],
+  ["Tutup jendela", ["AltLeft", "F4"], "Alt+F4"],
+  ["Terminal", ["ControlLeft", "AltLeft", "KeyT"], "Ctrl+Alt+T"],
+  ["Salin", ["ControlLeft", "KeyC"], "Ctrl+C"],
+  ["Tempel", ["ControlLeft", "KeyV"], "Ctrl+V"],
+  ["Potong", ["ControlLeft", "KeyX"], "Ctrl+X"],
+  ["Urungkan", ["ControlLeft", "KeyZ"], "Ctrl+Z"],
+  ["Pilih semua", ["ControlLeft", "KeyA"], "Ctrl+A"],
+  ["Simpan", ["ControlLeft", "KeyS"], "Ctrl+S"],
+  ["Cari", ["ControlLeft", "KeyF"], "Ctrl+F"],
+  ["Tab baru", ["ControlLeft", "KeyT"], "Ctrl+T"],
+  ["Tutup tab", ["ControlLeft", "KeyW"], "Ctrl+W"],
+  ["Screenshot", ["PrintScreen"], "PrtSc"],
+  ["Esc", ["Escape"], "Escape"],
+];
+function buildShortcuts(body) {
+  body.append(el("div", { class: "grid" }, ...SHORTCUTS.map(([label, codes, hint]) =>
+    option(label, hint, false, () => { sendCombo(codes); closeSheet(); toast(label + " (" + hint + ")"); }))));
+}
+
+function buildText(body) {
+  const ta = el("textarea", { placeholder: "Tempel atau ketik teks di sini…", autocapitalize: "off", autocomplete: "off", spellcheck: "false" });
+  const go = el("button", { type: "button", class: "primary", text: "Kirim ke Ubuntu", onclick: () => {
+    const n = sendText(ta.value);
+    closeSheet();
+    toast(n ? `Terkirim ${n} karakter` : "Teks kosong");
+  } });
+  body.append(ta, el("p", { class: "note", text: "Teks diketik ke jendela yang sedang aktif di Ubuntu, seperti mengetik di keyboard." }), el("div", { class: "row" }, go));
+  setTimeout(() => ta.focus(), 50);
+}
+
+function statsToggle() {
+  return option(showStats ? "Sembunyikan statistik" : "Tampilkan statistik", "", false, () => {
+    showStats = !showStats;
+    pref.set("stats", showStats ? "1" : "0");
+    $("stats").hidden = !showStats;
+    closeSheet();
+  });
+}
+function buildView(body) {
+  body.append(el("div", { class: "opts" },
+    option("Pas layar", "Seluruh layar Ubuntu terlihat.", viewMode === "fit", () => { setViewMode("fit"); closeSheet(); }),
+    option("Ukuran asli (1:1)", "Lebih tajam; tampilan bergeser mengikuti mouse.", viewMode === "native", () => { setViewMode("native"); closeSheet(); })),
+    el("h3", { text: "Lainnya" }), el("div", { class: "opts" }, statsToggle()));
+}
+
+function buildMenu(body) {
+  body.append(el("h3", { text: "Kualitas gambar" }));
+  buildQuality(body);
+  body.append(el("h3", { text: "Lainnya" }), el("div", { class: "grid" },
+    option("Pas layar", "Reset zoom", false, () => { resetView(); closeSheet(); }),
+    option("Kirim teks", "Tempel teks panjang", false, () => openSheet("text")),
+    option(document.fullscreenElement ? "Keluar layar penuh" : "Layar penuh", "", false, () => { closeSheet(); toggleFullscreen(); }),
+    option("Bantuan gestur", "Mode & kecepatan kursor", false, () => openSheet("help")),
+    option("Sambung ulang", "", false, () => { closeSheet(); connect(); }),
+    statsToggle()));
+}
+
+const GESTURES = {
+  mouse: [
+    ["Geser 1 jari", "Gerakkan kursor"],
+    ["Ketuk", "Klik kiri"],
+    ["Ketuk 2 kali", "Klik ganda"],
+    ["Ketuk 2 kali, tahan, geser", "Seret (drag)"],
+    ["Tekan lama / ketuk 2 jari", "Klik kanan"],
+    ["Geser 2 jari", "Scroll"],
+    ["Cubit", "Zoom di kursor; kursor tetap di tengah, tampilan yang ikut bergeser"],
+    ["Ketuk 3 jari", "Activities"],
+  ],
+  touch: [
+    ["Ketuk", "Klik kiri di titik itu"],
+    ["Tekan lama / ketuk 2 jari", "Klik kanan"],
+    ["Geser 1 jari", "Seret (drag)"],
+    ["Geser 2 jari", "Scroll"],
+    ["Cubit lalu geser", "Zoom & geser tampilan"],
+    ["Ketuk 3 jari", "Activities"],
+  ],
+};
+function buildHelp(body) {
+  body.append(el("div", { class: "opts two" },
+    option("Mode Mouse", "Seperti touchpad laptop; paling presisi.", mode === "mouse", () => { setMode("mouse"); openSheet("help"); }),
+    option("Mode Sentuh", "Ketuk langsung di layar.", mode === "touch", () => { setMode("touch"); openSheet("help"); })));
+  const table = el("table", { class: "gest" });
+  for (const [g, a] of GESTURES[mode]) table.append(el("tr", {}, el("td", { text: g }), el("td", { text: a })));
+  body.append(el("h3", { text: "Gestur" }), table);
+  if (mode === "mouse") {
+    const val = el("span", { text: sens.toFixed(1) + "×" });
+    const range = el("input", { type: "range", min: "0.4", max: "3", step: "0.1", value: String(sens), "aria-label": "Kecepatan kursor" });
+    range.oninput = () => { sens = Number(range.value); val.textContent = sens.toFixed(1) + "×"; pref.set("sens", String(sens)); };
+    body.append(el("h3", {}, "Kecepatan kursor ", val), range);
+  }
+  body.append(el("p", { class: "note", text: "Ctrl/Alt/Shift/Super di baris Tombol: ketuk sekali = berlaku untuk tombol atau klik berikutnya, ketuk lagi = terkunci, ketuk ketiga = mati." }));
+}
+
+const SHEETS = {
+  quality: { title: "Kualitas gambar", build: buildQuality },
+  view: { title: "Tampilan", build: buildView },
+  shortcuts: { title: "Pintasan", build: buildShortcuts },
+  text: { title: "Kirim teks", build: buildText },
+  menu: { title: "Menu", build: buildMenu },
+  help: { title: "Bantuan gestur", build: buildHelp },
+};
+
+// ---------- geometri & zoom ----------
+let view = { s: 1, x: 0, y: 0 };   // transformasi video: geser (px) lalu skala
+let viewMode = "fit";              // desktop: fit | native (1:1)
+const vc = { x: 0.5, y: 0.5 };     // posisi kursor mode Mouse (0..1 di layar Ubuntu)
+
+// Posisi gambar di layar (setelah zoom), memperhitungkan letterbox object-fit: contain.
+function contentBox() {
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw || !vh) return null;
   const r = video.getBoundingClientRect();
-  const scale = Math.min(r.width / vw, r.height / vh);
-  const w = vw * scale, h = vh * scale;
-  let x = (e.clientX - (r.left + (r.width - w) / 2)) / w;
-  let y = (e.clientY - (r.top + (r.height - h) / 2)) / h;
-  if (clamp) { x = Math.min(1, Math.max(0, x)); y = Math.min(1, Math.max(0, y)); }
+  const k = Math.min(r.width / vw, r.height / vh);
+  const w = vw * k, h = vh * k;
+  return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, w, h };
+}
+// Koordinat 0..1 di layar Ubuntu untuk titik layar (clientX, clientY).
+function videoPoint(e, clamp = false) {
+  const b = contentBox();
+  if (!b) return null;
+  let x = (e.clientX - b.left) / b.w, y = (e.clientY - b.top) / b.h;
+  if (clamp) { x = clamp01(x); y = clamp01(y); }
   else if (x < 0 || x > 1 || y < 0 || y > 1) return null;
   return { x, y };
 }
+function toScreen(nx, ny) {
+  const b = contentBox();
+  return b && { x: b.left + nx * b.w, y: b.top + ny * b.h };
+}
+function clamp01(v) { return Math.min(1, Math.max(0, v)); }
+
+function applyView() {
+  video.style.transform = view.s === 1 && !view.x && !view.y ? "" : `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
+}
+// Posisi gambar di dalam stage saat tidak di-zoom (tanpa area hitam letterbox).
+function fitBox() {
+  const r = stage.getBoundingClientRect(), vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return { x: 0, y: 0, w: r.width, h: r.height, W: r.width, H: r.height };
+  const k = Math.min(r.width / vw, r.height / vh), w = vw * k, h = vh * k;
+  return { x: (r.width - w) / 2, y: (r.height - h) / 2, w, h, W: r.width, H: r.height };
+}
+// Batas geser satu sumbu: gambar yang lebih besar dari layar tidak boleh
+// memperlihatkan area hitam; yang lebih kecil diletakkan di tengah.
+function clampOff(off, start, len, total, s) {
+  const size = len * s;
+  if (size <= total) return (total - size) / 2 - start * s;
+  return Math.min(-start * s, Math.max(total - (start + len) * s, off));
+}
+function clampView() {
+  view.s = Math.min(5, Math.max(1, view.s));
+  const f = fitBox();
+  view.x = clampOff(view.x, f.x, f.w, f.W, view.s);
+  view.y = clampOff(view.y, f.y, f.h, f.H, view.s);
+}
+function resetView() { view = { s: 1, x: 0, y: 0 }; viewMode = "fit"; applyView(); }
+function setViewMode(m) {
+  if (m === "fit") { resetView(); return; }
+  const r = stage.getBoundingClientRect(), vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw) return;
+  const s = 1 / (Math.min(r.width / vw, r.height / vh) * (window.devicePixelRatio || 1));
+  if (s <= 1.02) { resetView(); toast("Gambar sudah tampil di ukuran asli"); return; }
+  viewMode = "native";
+  view = { s, x: 0, y: 0 };
+  clampView(); applyView();
+}
+// Mode 1:1 di desktop: posisi mouse di jendela menentukan bagian layar yang terlihat.
+function panToPointer(cx, cy) {
+  const r = stage.getBoundingClientRect(), f = fitBox(), s = view.s;
+  view.x = -f.x * s - clamp01((cx - r.left) / r.width) * Math.max(0, f.w * s - f.W);
+  view.y = -f.y * s - clamp01((cy - r.top) / r.height) * Math.max(0, f.h * s - f.H);
+  clampView(); applyView();
+}
+// Mode Mouse saat zoom: kursor dikunci di tengah layar, jadi tampilannya yang
+// bergeser mengikuti kursor. Kalau tampilan sudah mentok di tepi layar Ubuntu,
+// clampView menahannya, dan baru kursornya yang bergerak ke arah tepi.
+function centerOnCursor() {
+  const f = fitBox();
+  view.x = f.W / 2 - (f.x + vc.x * f.w) * view.s;
+  view.y = f.H / 2 - (f.y + vc.y * f.h) * view.s;
+  clampView(); applyView();
+}
+window.addEventListener("resize", () => {
+  if (touchUI && mode === "mouse" && view.s > 1) centerOnCursor(); else { clampView(); applyView(); }
+});
+
+// ---------- kirim input ----------
+function send(msg) { if (dc && dc.readyState === "open") dc.send(JSON.stringify(msg)); }
 
 let pendingMove = null, rafId = 0;
 function flushMove() {
@@ -277,11 +631,80 @@ function flushMove() {
   if (pendingMove) { send({ t: "m", x: pendingMove.x, y: pendingMove.y }); pendingMove = null; }
 }
 function queueMove(p) { pendingMove = p; if (!rafId) rafId = requestAnimationFrame(flushMove); }
+function moveNow(p) { pendingMove = p; flushMove(); }
 
 const pressedButtons = new Set();
 const pressedKeys = new Set();
+function setButton(b, down) {
+  if (down) pressedButtons.add(b);
+  else if (!pressedButtons.delete(b)) return;
+  send({ t: "b", b, d: down });
+}
+function click(b) { setButton(b, true); setButton(b, false); }
+function tapKey(code) { send({ t: "k", c: code, d: true }); send({ t: "k", c: code, d: false }); }
+function sendCombo(codes) {
+  for (const c of codes) send({ t: "k", c, d: true });
+  for (const c of [...codes].reverse()) send({ t: "k", c, d: false });
+}
+// Ketik teks panjang (Kirim teks): huruf lewat keysym, Enter/Tab lewat tombol.
+function sendText(str) {
+  let n = 0, buf = [];
+  const flush = () => { if (buf.length) { send({ t: "c", s: buf.join("") }); buf = []; } };
+  for (const ch of str.replace(/\r\n?/g, "\n")) {
+    n++;
+    if (ch === "\n") { flush(); tapKey("Enter"); }
+    else if (ch === "\t") { flush(); tapKey("Tab"); }
+    else { buf.push(ch); if (buf.length >= 32) flush(); }
+  }
+  flush();
+  return n;
+}
+function releaseAll() {
+  for (const c of pressedKeys) send({ t: "k", c, d: false });
+  for (const b of pressedButtons) send({ t: "b", b, d: false });
+  pressedKeys.clear(); pressedButtons.clear();
+}
 
+// Scroll halus (dua jari): dikumpulkan per frame; f=true di akhir supaya aplikasi
+// GTK melanjutkan scroll secara kinetik.
+let scrollAcc = { x: 0, y: 0 }, scrollRaf = 0;
+function flushScroll() {
+  scrollRaf = 0;
+  if (scrollAcc.x || scrollAcc.y) {
+    send({ t: "s", dx: Math.round(scrollAcc.x * 10) / 10, dy: Math.round(scrollAcc.y * 10) / 10 });
+    scrollAcc = { x: 0, y: 0 };
+  }
+}
+function queueScroll(dx, dy) { scrollAcc.x += dx; scrollAcc.y += dy; if (!scrollRaf) scrollRaf = requestAnimationFrame(flushScroll); }
+function endScroll() { cancelAnimationFrame(scrollRaf); flushScroll(); send({ t: "s", dx: 0, dy: 0, f: true }); }
+
+// ---------- tombol modifier "lengket" (HP) ----------
+const MODS = [["ControlLeft", "Ctrl"], ["AltLeft", "Alt"], ["ShiftLeft", "Shift"], ["MetaLeft", "Super"]];
+const modState = new Map(MODS.map(([c]) => [c, 0])); // 0 mati, 1 sekali, 2 terkunci
+// Tekan modifier yang aktif di sekitar satu aksi (tombol, karakter, klik).
+function withMods(fn) {
+  const active = MODS.map(([c]) => c).filter((c) => modState.get(c) > 0);
+  for (const c of active) send({ t: "k", c, d: true });
+  fn();
+  for (const c of [...active].reverse()) send({ t: "k", c, d: false });
+  let changed = false;
+  for (const c of active) if (modState.get(c) === 1) { modState.set(c, 0); changed = true; }
+  if (changed) renderMods();
+}
+function renderMods() {
+  for (const [c] of MODS) {
+    const b = document.querySelector(`[data-mod="${c}"]`);
+    if (!b) continue;
+    const s = modState.get(c);
+    b.classList.toggle("on", s === 1);
+    b.classList.toggle("locked", s === 2);
+    b.setAttribute("aria-pressed", String(s > 0));
+  }
+}
+
+// ---------- mouse & keyboard (desktop) ----------
 stage.addEventListener("mousemove", (e) => {
+  if (viewMode === "native") panToPointer(e.clientX, e.clientY);
   const p = videoPoint(e, pressedButtons.size > 0);
   if (p) queueMove(p);
 });
@@ -291,17 +714,15 @@ stage.addEventListener("mousedown", (e) => {
   if (!p) return;
   e.preventDefault();
   stage.focus();
-  pendingMove = p; flushMove();
-  pressedButtons.add(e.button);
-  send({ t: "b", b: e.button, d: true });
+  moveNow(p);
+  setButton(e.button, true);
 });
 window.addEventListener("mouseup", (e) => {
   if (!pressedButtons.has(e.button)) return;
   e.preventDefault();
   const p = videoPoint(e, true);
-  if (p) { pendingMove = p; flushMove(); }
-  pressedButtons.delete(e.button);
-  send({ t: "b", b: e.button, d: false });
+  if (p) moveNow(p);
+  setButton(e.button, false);
 });
 stage.addEventListener("contextmenu", (e) => e.preventDefault());
 stage.addEventListener("auxclick", (e) => e.preventDefault());
@@ -332,28 +753,132 @@ stage.addEventListener("keyup", (e) => {
   if (!pressedKeys.delete(e.code)) return;
   send({ t: "k", c: e.code, d: false });
 });
+stage.addEventListener("focus", () => { $("kbd").textContent = "Keyboard: remote"; $("kbd").classList.add("on"); });
+stage.addEventListener("blur", () => { releaseAll(); $("kbd").textContent = "Keyboard: lokal"; $("kbd").classList.remove("on"); });
+window.addEventListener("blur", releaseAll);
 
 // ---------- sentuh (HP/tablet) ----------
-// tap = klik kiri, geser = drag, tekan lama = klik kanan, geser dua jari = scroll.
-const touches = new Map();
-let gesture = null, twoFinger = null;
-const touchAcc = { x: 0, y: 0 };
+// Pola gestur mengikuti klien remote desktop di HP (RustDesk/AnyDesk): mode
+// Mouse = touchpad, mode Sentuh = ketuk langsung. Scroll memakai dua jari
+// karena geser tiga jari sering dipakai OS HP (mis. screenshot di HyperOS).
+const touches = new Map(); // pointerId -> {x, y}
+let g = null;              // gestur yang sedang berjalan
+let lastTap = { t: 0, x: 0, y: 0 };
 
-function setButton(b, down) {
-  if (down) pressedButtons.add(b);
-  else if (!pressedButtons.delete(b)) return;
-  send({ t: "b", b, d: down });
-}
 function touchCenter() {
   let x = 0, y = 0;
   for (const t of touches.values()) { x += t.x; y += t.y; }
   return { x: x / touches.size, y: y / touches.size };
 }
-function touchSteps(axis, delta) {
-  touchAcc[axis] += delta;
-  const steps = Math.trunc(touchAcc[axis] / 40);
-  touchAcc[axis] -= steps * 40;
-  return steps;
+function touchSpread() {
+  const [a, b] = [...touches.values()];
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+function cursorNow() { moveNow({ x: vc.x, y: vc.y }); }
+// Gerakan jari -> kursor (mode Mouse), dengan akselerasi seperti touchpad.
+function moveCursorBy(dx, dy, dt) {
+  const b = contentBox();
+  if (!b) return;
+  const speed = Math.hypot(dx, dy) / Math.max(dt, 1); // px/ms
+  const k = sens * 1.2 * (1 + Math.min(2.5, Math.max(0, (speed - 0.25) * 1.6)));
+  vc.x = clamp01(vc.x + dx * k / b.w);
+  vc.y = clamp01(vc.y + dy * k / b.h);
+  queueMove({ x: vc.x, y: vc.y });
+  if (view.s > 1) centerOnCursor(); // saat zoom: tampilan ikut bergeser, kursor tetap di tengah
+}
+
+function startOne(e, now) {
+  const second = mode === "mouse" && now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40;
+  g = { kind: "one", t0: now, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, lt: now,
+    moved: false, held: false, done: false, timer: 0 };
+  if (mode === "touch") {
+    const p = videoPoint(e);
+    if (!p) { g.done = true; return; } // di luar gambar
+    moveNow(p);
+    g.timer = setTimeout(() => { if (g && g.kind === "one" && !g.moved) { g.done = true; withMods(() => click(2)); } }, 550);
+  } else if (second) {
+    // Ketuk kedua: tombol kiri langsung ditekan. Dilepas cepat = klik ganda,
+    // ditahan lalu digeser = drag.
+    cursorNow();
+    setButton(0, true);
+    g.held = true;
+  } else {
+    g.timer = setTimeout(() => { if (g && g.kind === "one" && !g.moved) { g.done = true; cursorNow(); withMods(() => click(2)); } }, 550);
+  }
+}
+function moveOne(e, now) {
+  if (g.done) return;
+  let dx = e.clientX - g.lx, dy = e.clientY - g.ly;
+  const dt = now - g.lt;
+  g.lx = e.clientX; g.ly = e.clientY; g.lt = now;
+  if (!g.moved) {
+    if (Math.hypot(e.clientX - g.x0, e.clientY - g.y0) <= 8) return; // masih dianggap ketukan
+    g.moved = true;
+    clearTimeout(g.timer);
+    dx = e.clientX - g.x0; dy = e.clientY - g.y0; // ikutkan gerakan awal
+  }
+  if (mode === "touch") {
+    if (!g.held) { setButton(0, true); g.held = true; } // geser = drag
+    const p = videoPoint(e, true);
+    if (p) queueMove(p);
+  } else {
+    moveCursorBy(dx, dy, dt); // kalau g.held (ketuk kedua) ini menjadi drag
+  }
+}
+function cancelOne() {
+  if (!g || g.kind !== "one") return;
+  clearTimeout(g.timer);
+  if (g.held) { flushMove(); setButton(0, false); }
+}
+function finishOne(e, now, cancel) {
+  clearTimeout(g.timer);
+  if (g.held) {
+    if (mode === "touch") { const p = videoPoint(e, true); if (p) moveNow(p); } else flushMove();
+    setButton(0, false);
+    lastTap.t = 0;
+  } else if (!g.moved && !g.done && !cancel && now - g.t0 < 450) {
+    if (mode === "mouse") cursorNow();
+    withMods(() => click(0));
+    lastTap = { t: now, x: e.clientX, y: e.clientY };
+  }
+}
+function moveTwo() {
+  if (touches.size < 2) return;
+  const c = touchCenter(), d = touchSpread();
+  if (!g.mode) {
+    if (Math.abs(d - g.d0) > 16) g.mode = "zoom";
+    else if (Math.hypot(c.x - g.c0.x, c.y - g.c0.y) > 10) g.mode = "scroll";
+    else return;
+  }
+  if (g.mode === "zoom") {
+    view.s = Math.min(5, Math.max(1, g.s0 * d / g.d0));
+    viewMode = "fit";
+    if (mode === "mouse") {
+      centerOnCursor(); // mode Mouse: zoom berpusat di kursor, kursor tetap di tengah layar
+    } else {
+      // mode Sentuh: titik konten yang awalnya di bawah pusat dua jari tetap di bawah jari
+      const r = stage.getBoundingClientRect();
+      const px = (g.c0.x - r.left - g.vx0) / g.s0, py = (g.c0.y - r.top - g.vy0) / g.s0;
+      view.x = c.x - r.left - px * view.s;
+      view.y = c.y - r.top - py * view.s;
+      clampView(); applyView();
+    }
+  } else {
+    // geser ke atas = konten naik = scroll ke bawah (seperti layar sentuh)
+    const b = contentBox();
+    const k = b ? (remoteW || video.videoWidth) / b.w : 1;
+    queueScroll(-(c.x - g.last.x) * k, -(c.y - g.last.y) * k);
+  }
+  g.last = c;
+}
+function finishTwo(now, cancel) {
+  if (!g.mode && !cancel && now - g.t0 < 300) { // ketuk dua jari = klik kanan
+    if (mode === "mouse") cursorNow();
+    else { const p = videoPoint({ clientX: g.c0.x, clientY: g.c0.y }); if (p) moveNow(p); }
+    withMods(() => click(2));
+  } else if (g.mode === "scroll") {
+    endScroll();
+  }
 }
 
 stage.addEventListener("pointerdown", (e) => {
@@ -361,74 +886,90 @@ stage.addEventListener("pointerdown", (e) => {
   e.preventDefault(); // cegah event mouse tiruan dan gestur bawaan browser
   try { stage.setPointerCapture(e.pointerId); } catch (_) {}
   touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const now = performance.now();
   if (touches.size === 1) {
-    const p = videoPoint(e);
-    if (!p) return;
-    pendingMove = p; flushMove();
-    const g = { x0: e.clientX, y0: e.clientY, dragging: false, done: false };
-    g.timer = setTimeout(() => { // tekan lama tanpa geser = klik kanan
-      if (gesture === g && !g.dragging) { g.done = true; setButton(2, true); setButton(2, false); }
-    }, 550);
-    gesture = g;
+    if (!g) startOne(e, now);
   } else if (touches.size === 2) {
-    if (gesture) { clearTimeout(gesture.timer); if (gesture.dragging) setButton(0, false); gesture.done = true; }
-    twoFinger = touchCenter(); touchAcc.x = touchAcc.y = 0;
+    cancelOne();
+    const c = touchCenter();
+    g = { kind: "two", t0: now, c0: c, last: c, d0: touchSpread(), s0: view.s, vx0: view.x, vy0: view.y, mode: null };
+  } else if (touches.size === 3) {
+    if (g && g.kind === "two" && g.mode === "scroll") endScroll();
+    g = { kind: "three", t0: now, c0: touchCenter(), moved: false };
   }
 });
 stage.addEventListener("pointermove", (e) => {
   if (e.pointerType !== "touch" || !touches.has(e.pointerId)) return;
   e.preventDefault();
   touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (twoFinger && touches.size >= 2) { // arah seperti layar sentuh: geser ke atas = konten naik
+  if (!g) return;
+  const now = performance.now();
+  if (g.kind === "one") moveOne(e, now);
+  else if (g.kind === "two") moveTwo();
+  else if (g.kind === "three") {
     const c = touchCenter();
-    const sy = touchSteps("y", twoFinger.y - c.y), sx = touchSteps("x", twoFinger.x - c.x);
-    twoFinger = c;
-    if (sx || sy) send({ t: "w", sx, sy });
-    return;
+    if (Math.hypot(c.x - g.c0.x, c.y - g.c0.y) > 25) g.moved = true;
   }
-  if (!gesture || gesture.done) return;
-  if (!gesture.dragging && Math.hypot(e.clientX - gesture.x0, e.clientY - gesture.y0) > 10) {
-    gesture.dragging = true; clearTimeout(gesture.timer);
-    setButton(0, true);
-  }
-  if (gesture.dragging) { const p = videoPoint(e, true); if (p) queueMove(p); }
 });
 function endTouch(e) {
-  if (e.pointerType !== "touch" || !touches.delete(e.pointerId)) return;
+  if (e.pointerType !== "touch" || !touches.has(e.pointerId)) return;
   e.preventDefault();
-  if (touches.size > 0) return;
-  twoFinger = null;
-  const g = gesture; gesture = null;
-  if (!g) return;
-  clearTimeout(g.timer);
-  if (g.dragging) {
-    const p = videoPoint(e, true);
-    if (p) { pendingMove = p; flushMove(); }
-    setButton(0, false);
-  } else if (!g.done && e.type === "pointerup") {
-    setButton(0, true); setButton(0, false);
+  touches.delete(e.pointerId);
+  const now = performance.now(), cancel = e.type === "pointercancel";
+  if (g && g.kind === "one") { finishOne(e, now, cancel); g = { kind: "done" }; }
+  else if (g && g.kind === "two") { finishTwo(now, cancel); g = { kind: "done" }; }
+  else if (g && g.kind === "three") {
+    if (!g.moved && !cancel && now - g.t0 < 450) { sendCombo(["MetaLeft"]); toast("Activities"); }
+    g = { kind: "done" };
   }
+  if (touches.size === 0) g = null; // gestur baru dimulai setelah semua jari terangkat
 }
 stage.addEventListener("pointerup", endTouch);
 stage.addEventListener("pointercancel", endTouch);
+
+// ---------- baris tombol (HP) ----------
+const KEYS = [["Escape", "Esc"], ["Tab", "Tab"], ["ArrowLeft", "←"], ["ArrowUp", "↑"], ["ArrowDown", "↓"], ["ArrowRight", "→"],
+  ["Home", "Home"], ["End", "End"], ["PageUp", "PgUp"], ["PageDown", "PgDn"], ["Delete", "Del"], ["Backspace", "⌫"], ["Enter", "Enter"]];
+function buildKeys() {
+  const row = $("keyrow"), frow = $("fkeys");
+  for (const [code, label] of MODS) {
+    row.append(el("button", { type: "button", "data-mod": code, "aria-pressed": "false", text: label, onclick: () => {
+      modState.set(code, (modState.get(code) + 1) % 3);
+      renderMods();
+    } }));
+  }
+  row.append(el("span", { class: "sep" }));
+  for (const [code, label] of KEYS) row.append(el("button", { type: "button", text: label, onclick: () => withMods(() => tapKey(code)) }));
+  row.append(el("span", { class: "sep" }));
+  const fn = el("button", { type: "button", text: "F1–F12", onclick: () => {
+    frow.hidden = !frow.hidden;
+    fn.classList.toggle("on", !frow.hidden);
+    requestAnimationFrame(() => { clampView(); applyView(); });
+  } });
+  row.append(fn);
+  for (let i = 1; i <= 12; i++) frow.append(el("button", { type: "button", text: "F" + i, onclick: () => withMods(() => tapKey("F" + i)) }));
+}
+function showKeys(on) {
+  $("keys").hidden = !on;
+  $("keysbtn").classList.toggle("on", on);
+  requestAnimationFrame(() => { clampView(); applyView(); });
+}
+// Tombol di bar bawah tidak boleh mencuri fokus dari keyboard HP.
+for (const id of ["keys", "mbar"]) $(id).addEventListener("pointerdown", (e) => { if (e.target.closest("button")) e.preventDefault(); });
 
 // ---------- keyboard HP (virtual) ----------
 // Teks diambil dari textarea tersembunyi lalu dikirim sebagai karakter.
 // Isinya selalu dikembalikan ke satu spasi, supaya Backspace tetap memicu event
 // walau tidak ada teks lokal yang bisa dihapus.
-const ime = $("ime");
 const IME_BASE = " ";
 let imeLast = IME_BASE;
 function resetIme() { ime.value = IME_BASE; imeLast = IME_BASE; ime.setSelectionRange(1, 1); }
-function tapKey(code) { send({ t: "k", c: code, d: true }); send({ t: "k", c: code, d: false }); }
 function syncIme() {
   const v = ime.value;
   let i = 0;
   while (i < imeLast.length && i < v.length && imeLast[i] === v[i]) i++;
-  for (let k = imeLast.length; k > i; k--) tapKey("Backspace");
-  for (const ch of v.slice(i)) {
-    if (ch === "\n") tapKey("Enter"); else send({ t: "c", s: ch });
-  }
+  for (let k = imeLast.length; k > i; k--) withMods(() => tapKey("Backspace"));
+  for (const ch of v.slice(i)) withMods(() => { if (ch === "\n") tapKey("Enter"); else send({ t: "c", s: ch }); });
   resetIme();
 }
 ime.addEventListener("input", (e) => { if (!e.isComposing) syncIme(); });
@@ -446,39 +987,48 @@ ime.addEventListener("keyup", (e) => {
   e.preventDefault();
   send({ t: "k", c: e.code, d: false });
 });
-ime.addEventListener("blur", releaseAll);
+ime.addEventListener("focus", () => $("kb").classList.add("on"));
+ime.addEventListener("blur", () => { releaseAll(); $("kb").classList.remove("on"); });
+
+// ---------- tombol & mode ----------
+function setMode(m) {
+  mode = m;
+  pref.set("mode", m);
+  renderMode();
+  toast(m === "mouse" ? "Mode Mouse (touchpad)" : "Mode Sentuh");
+}
+function renderMode() {
+  $("mode").textContent = mode === "mouse" ? "Mouse" : "Sentuh";
+  $("mode").title = "Mode kontrol: ketuk untuk ganti";
+  if (mode === "mouse" && view.s > 1) centerOnCursor();
+}
+$("mode").onclick = () => setMode(mode === "mouse" ? "touch" : "mouse");
 $("kb").onclick = () => {
   if (document.activeElement === ime) { ime.blur(); return; }
   resetIme();
   ime.focus({ preventScroll: true });
+  showKeys(true);
 };
-if (matchMedia("(pointer: coarse)").matches) $("kb").hidden = false;
-
-function releaseAll() {
-  for (const c of pressedKeys) send({ t: "k", c, d: false });
-  for (const b of pressedButtons) send({ t: "b", b, d: false });
-  pressedKeys.clear(); pressedButtons.clear();
+$("keysbtn").onclick = () => showKeys($("keys").hidden);
+$("reconnect").onclick = () => connect();
+async function toggleFullscreen() {
+  if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+  try { await $("app").requestFullscreen(); } catch (_) { toast("Layar penuh tidak didukung browser ini"); return; }
+  try { await navigator.keyboard.lock(); } catch (_) { /* hanya Chrome + localhost/HTTPS */ }
+  if (!touchUI) stage.focus();
 }
-stage.addEventListener("focus", () => { $("kbd").textContent = "Keyboard: remote"; $("kbd").classList.add("on"); });
-stage.addEventListener("blur", () => { releaseAll(); $("kbd").textContent = "Keyboard: lokal"; $("kbd").classList.remove("on"); });
-window.addEventListener("blur", releaseAll);
+$("fs").onclick = toggleFullscreen;
+document.addEventListener("fullscreenchange", () => {
+  $("fs").textContent = document.fullscreenElement ? "Keluar layar penuh" : "Layar penuh";
+  if (!document.fullscreenElement) { try { navigator.keyboard.unlock(); } catch (_) {} }
+  requestAnimationFrame(() => { clampView(); applyView(); });
+});
 
 // Saat tab ditutup/di-reload: kabari agent (beacon bye) supaya pipeline segera berhenti.
 window.addEventListener("pagehide", () => { clearTimeout(retryTimer); teardown(); });
 
-// ---------- tombol ----------
-$("reconnect").onclick = () => connect();
-$("fs").onclick = async () => {
-  if (document.fullscreenElement) { await document.exitFullscreen(); return; }
-  await $("app").requestFullscreen();
-  try { await navigator.keyboard.lock(); } catch (_) { /* hanya Chrome + localhost/HTTPS */ }
-  stage.focus();
-};
-document.addEventListener("fullscreenchange", () => {
-  $("fs").textContent = document.fullscreenElement ? "Keluar layar penuh" : "Layar penuh";
-  if (!document.fullscreenElement) { try { navigator.keyboard.unlock(); } catch (_) {} }
-});
-
+$("stats").hidden = !showStats;
+if (touchUI) { buildKeys(); renderMods(); renderMode(); }
 connect();
 </script>
 </body>

@@ -5,14 +5,14 @@ package main
 
 import (
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -22,7 +22,7 @@ import (
 )
 
 type server struct {
-	token  string
+	auth   *auth
 	portal *Portal
 	track  *webrtc.TrackLocalStaticRTP
 	capt   *Capturer
@@ -40,9 +40,21 @@ type statusError struct {
 
 func (e statusError) Error() string { return e.msg }
 
-func (s *server) checkAuth(header string) bool {
-	got := strings.TrimPrefix(header, "Bearer ")
-	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
+// authorize memeriksa token/password pada request; kalau gagal, langsung
+// membalas 401 (salah) atau 429 (terlalu sering salah).
+func (s *server) authorize(w http.ResponseWriter, r *http.Request) bool {
+	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	ok, wait := s.auth.check(r.Header.Get("Authorization"), ip)
+	if ok {
+		return true
+	}
+	if wait > 0 {
+		http.Error(w, fmt.Sprintf("terlalu sering salah; coba lagi dalam %d detik", int(wait.Seconds())+1), http.StatusTooManyRequests)
+		return false
+	}
+	log.Printf("viewer %s: %s salah", r.RemoteAddr, s.auth.secretName())
+	http.Error(w, s.auth.secretName()+" salah", http.StatusUnauthorized)
+	return false
 }
 
 type viewer struct {
@@ -78,7 +90,16 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 		if dc.Label() != "input" {
 			return
 		}
-		dc.OnMessage(func(m webrtc.DataChannelMessage) { input.handle(m.Data) })
+		dc.OnOpen(func() { // ukuran layar asli: dipakai viewer untuk skala scroll
+			_ = dc.SendText(fmt.Sprintf(`{"t":"size","w":%d,"h":%d}`, s.portal.Stream.Width, s.portal.Stream.Height))
+		})
+		dc.OnMessage(func(m webrtc.DataChannelMessage) {
+			if name, ok := qualityRequest(m.Data); ok {
+				s.setQuality(name, dc)
+				return
+			}
+			input.handle(m.Data)
+		})
 		dc.OnClose(func() { // browser menutup koneksi: lepas tombol, akhiri sesi viewer
 			input.releaseAll()
 			go pc.Close()
@@ -165,8 +186,7 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 
 // config memberi daftar server ICE ke viewer. Di LAN tidak perlu STUN/TURN.
 func (s *server) config(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(r.Header.Get("Authorization")) {
-		unauthorized(w, r)
+	if !s.authorize(w, r) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -174,8 +194,7 @@ func (s *server) config(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) offer(w http.ResponseWriter, r *http.Request) {
-	if !s.checkAuth(r.Header.Get("Authorization")) {
-		unauthorized(w, r)
+	if !s.authorize(w, r) {
 		return
 	}
 	var offer webrtc.SessionDescription
@@ -206,9 +225,4 @@ func (s *server) offer(w http.ResponseWriter, r *http.Request) {
 func (s *server) bye(w http.ResponseWriter, r *http.Request) {
 	s.closeViewer(r.URL.Query().Get("id"))
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func unauthorized(w http.ResponseWriter, r *http.Request) {
-	log.Printf("viewer %s: token salah", r.RemoteAddr)
-	http.Error(w, "token salah", http.StatusUnauthorized)
 }

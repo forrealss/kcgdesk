@@ -1,0 +1,110 @@
+package main
+
+// File status untuk aplikasi desk di laptop (ui/desk-control.py):
+// $XDG_RUNTIME_DIR/desk/status.json dan qr.svg. Foldernya hanya bisa dibaca
+// user ini, dan dihapus saat agent berhenti.
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"rsc.io/qr"
+)
+
+type statusFile struct {
+	dir string
+	mu  sync.Mutex
+	st  struct {
+		URL      string `json:"url"`
+		Label    string `json:"label"`
+		Viewers  int    `json:"viewers"`
+		Password bool   `json:"password"`
+		PID      int    `json:"pid"`
+		Started  string `json:"started"`
+	}
+}
+
+// newStatusFile membuat file status; nil kalau XDG_RUNTIME_DIR tidak ada.
+// Semua method aman dipanggil pada nil.
+func newStatusFile(url, label string, password bool) *statusFile {
+	rt := os.Getenv("XDG_RUNTIME_DIR")
+	if rt == "" {
+		return nil
+	}
+	dir := filepath.Join(rt, "desk")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil
+	}
+	s := &statusFile{dir: dir}
+	s.st.URL, s.st.Label, s.st.Password = url, label, password
+	s.st.PID, s.st.Started = os.Getpid(), time.Now().Format(time.RFC3339)
+	_ = writeAtomic(filepath.Join(dir, "qr.svg"), []byte(qrSVG(url)))
+	s.write()
+	return s
+}
+
+func (s *statusFile) SetViewers(n int) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.st.Viewers = n
+	s.mu.Unlock()
+	s.write()
+}
+
+func (s *statusFile) Remove() {
+	if s == nil {
+		return
+	}
+	_ = os.Remove(filepath.Join(s.dir, "status.json"))
+	_ = os.Remove(filepath.Join(s.dir, "qr.svg"))
+}
+
+func (s *statusFile) write() {
+	s.mu.Lock()
+	b, err := json.Marshal(s.st)
+	s.mu.Unlock()
+	if err == nil {
+		_ = writeAtomic(filepath.Join(s.dir, "status.json"), b)
+	}
+}
+
+// writeAtomic: tulis ke file sementara lalu rename, supaya aplikasi tidak
+// pernah membaca file setengah jadi.
+func writeAtomic(path string, data []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// qrSVG menggambar QR sebagai SVG (hitam di atas putih, dengan zona kosong).
+func qrSVG(text string) string {
+	code, err := qr.Encode(text, qr.M)
+	if err != nil {
+		return ""
+	}
+	const quiet = 4
+	n := code.Size + 2*quiet
+	var b strings.Builder
+	// width/height besar: GTK me-render SVG pada ukuran ini lalu memperkecil,
+	// jadi QR tetap tajam (bukan dirender kecil lalu diperbesar sampai buram).
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" shape-rendering="crispEdges">`, n*12, n*12, n, n)
+	fmt.Fprintf(&b, `<rect width="%d" height="%d" fill="#fff"/><path fill="#000" d="`, n, n)
+	for y := 0; y < code.Size; y++ {
+		for x := 0; x < code.Size; x++ {
+			if code.Black(x, y) {
+				fmt.Fprintf(&b, "M%d %dh1v1h-1z", x+quiet, y+quiet)
+			}
+		}
+	}
+	b.WriteString(`"/></svg>`)
+	return b.String()
+}

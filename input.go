@@ -19,6 +19,9 @@ type inputMsg struct {
 	D  bool    `json:"d"` // true=ditekan
 	SX int32   `json:"sx"`
 	SY int32   `json:"sy"`
+	DX float64 `json:"dx"` // scroll halus (piksel)
+	DY float64 `json:"dy"`
+	F  bool    `json:"f"` // akhir gestur scroll
 	C  string  `json:"c"` // KeyboardEvent.code
 }
 
@@ -61,6 +64,8 @@ func (h *inputHandler) handle(data []byte) {
 		if m.SX != 0 && err == nil {
 			err = h.p.PointerAxisDiscrete(1, clampSteps(m.SX))
 		}
+	case "s":
+		err = h.p.PointerAxis(clampAxis(m.DX), clampAxis(m.DY), m.F)
 	case "k":
 		code, ok := keyCodes[m.C]
 		if !ok || h.keys[code] == m.D {
@@ -124,6 +129,16 @@ func clamp01(v float64) float64 {
 	}
 	if v > 1 {
 		return 1
+	}
+	return v
+}
+
+func clampAxis(v float64) float64 {
+	if v > 500 {
+		return 500
+	}
+	if v < -500 {
+		return -500
 	}
 	return v
 }

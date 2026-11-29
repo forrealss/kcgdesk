@@ -20,6 +20,10 @@ Browser: http://<ip>:8090/#token=...  ── video H.264, mouse, scroll, keyboar
 | `capture.go` | Menjalankan pipeline GStreamer selama ada viewer dan meneruskan paket RTP ke WebRTC |
 | `input.go` | Menerjemahkan pesan input dari browser ke keycode/keysym evdev |
 | `viewer.go` | Satu koneksi WebRTC per viewer; HTTP `/config`, `/offer`, `/bye` untuk jalur LAN |
+| `quality.go` | Preset kualitas (hemat/seimbang/tajam) yang dipilih dari viewer |
+| `auth.go` | Token atau password (bcrypt), pembatas tebakan, `-set-password` |
+| `status.go` | File status + QR (SVG) untuk aplikasi desk di laptop |
+| `ui/` | Aplikasi desk di laptop (hidup/mati, otomatis saat login, QR, password) + installer menu |
 | `relay_client.go` | Mode internet: koneksi WebSocket keluar ke desk-relay di VPS |
 | `main.go`, `qr.go` | Flag, alamat + QR code untuk HP, perilaku saat sesi ditutup GNOME |
 | `web/` | Viewer di browser (dipakai agent dan relay) |
@@ -52,27 +56,85 @@ Kalau berjalan sebagai service, tampilkan lagi alamat dan QR-nya dengan:
 journalctl --user -u desk.service -o cat --no-pager | tac | sed '/desk siap/q' | tac
 ```
 
-### Dari HP / tablet
+### Akses dengan password (disarankan)
 
-| Gerakan | Hasil di Ubuntu |
+Secara bawaan, akses memakai token acak yang ikut di alamat dan QR (`#token=...`), jadi siapa pun yang melihat QR atau bookmark-nya bisa masuk. Dengan mode password, alamat dan QR tidak memuat rahasia apa pun, dan viewer selalu meminta password.
+
+```bash
+~/Documents/kerja/upylon/desk/desk -set-password
+systemctl --user restart desk
+```
+
+- Password **hanya diatur di laptop**, minimal 8 karakter, diketik di terminal tanpa ditampilkan. Yang disimpan hanya hash bcrypt-nya (`DESK_PASSWORD_HASH` di `~/.config/desk/env`), dan `DESK_TOKEN` dihapus.
+- Di viewer ada pilihan **Ingat di perangkat ini** (default mati), yang menyimpan password di browser perangkat itu.
+- **Ganti password**: jalankan lagi kedua perintah di atas. Password lama, termasuk yang tersimpan di HP, langsung tidak berlaku.
+- Tebakan dibatasi: 5 kali salah dari satu alamat diblokir 1 menit, dan blokirnya berlipat dua setiap salah lagi (maks ±30 menit).
+- desk-relay (mode VPS) belum mendukung password; mode itu tetap memakai token.
+
+### Kontrol
+
+Pola kontrolnya diadaptasi dari klien remote desktop seperti RustDesk dan AnyDesk (hanya pola UX-nya; kodenya ditulis sendiri).
+
+**Menu (desktop: bar atas; HP: tombol Menu/Pintasan di bar bawah)**
+
+| Menu | Isi |
 |---|---|
-| Tap | Klik kiri |
-| Geser satu jari | Drag (tahan klik kiri sambil bergerak) |
-| Tekan lama | Klik kanan |
-| Geser dua jari | Scroll |
-| Tombol **Keyboard** di bar atas | Membuka keyboard HP; teks yang diketik dikirim ke Ubuntu |
+| **Kualitas** | Hemat data (720p, 15 fps, ±1,5 Mbps), Seimbang (1080p, 30 fps, ±4 Mbps), Tajam (asli, 60 fps, ±10 Mbps). Diterapkan langsung tanpa memutus sesi, dan diingat per perangkat. |
+| **Pintasan** | Kombinasi yang biasanya "dimakan" browser/OS lokal: Activities (Super), Alt+Tab, Alt+F4, Ctrl+Alt+T, salin/tempel/potong, urungkan, pilih semua, simpan, cari, tab baru/tutup, screenshot, Esc. |
+| **Kirim teks** | Tempel teks panjang (URL, kata sandi, kode); diketik ke jendela yang aktif di Ubuntu. |
+| **Tampilan** (desktop) | Pas layar, atau Ukuran asli 1:1 (lebih tajam; tampilan bergeser mengikuti mouse). |
 
-Putar HP ke mode landscape dan pakai **Layar penuh** supaya gambar lebih besar.
+**HP / tablet:** ada dua mode, dan bisa diganti lewat tombol paling kiri di bar bawah.
+
+| Gestur | Mode **Mouse** (default, seperti touchpad) | Mode **Sentuh** |
+|---|---|---|
+| Geser 1 jari | Gerakkan kursor | Seret (drag) |
+| Ketuk | Klik kiri di kursor | Klik kiri di titik itu |
+| Ketuk 2 kali | Klik ganda | Klik ganda |
+| Ketuk 2 kali, tahan, geser | Seret (drag) | – |
+| Tekan lama / ketuk 2 jari | Klik kanan | Klik kanan |
+| Geser 2 jari | Scroll halus (kinetik) | Scroll halus (kinetik) |
+| Cubit | Zoom di kursor; saat di-zoom kursor terkunci di tengah dan tampilan yang ikut bergeser, sampai mentok di tepi | Zoom & geser tampilan |
+| Ketuk 3 jari | Activities | Activities |
+
+Scroll memakai **dua** jari (bukan tiga seperti di RustDesk), karena geser tiga jari dipakai sebagian HP untuk screenshot, misalnya di HyperOS.
+
+- **Keyboard** membuka keyboard HP. **Tombol** menampilkan baris Ctrl, Alt, Shift, Super, Esc, Tab, panah, Home/End, PgUp/PgDn, Del, ⌫, Enter, dan F1–F12.
+- Ctrl/Alt/Shift/Super di baris itu bersifat "lengket": ketuk sekali = berlaku untuk tombol, karakter, atau klik berikutnya; ketuk lagi = terkunci; ketuk ketiga = mati. Contohnya Ctrl lalu ketik `c` di keyboard HP menghasilkan Ctrl+C.
+- Kecepatan kursor mode Mouse diatur di **Menu → Bantuan gestur**.
+- Putar HP ke landscape dan pakai **Layar penuh** supaya gambar lebih besar.
 
 | Flag | Default | Keterangan |
 |---|---|---|
-| `-addr` | `:8090` | Alamat HTTP. Pakai `127.0.0.1:8090` kalau hanya lewat VPN/proxy. |
+| `-addr` | `:8090` | Alamat HTTP. `tailscale:8090` = hanya bisa diakses lewat Tailscale (HTTP dan video); `127.0.0.1:8090` = hanya dari laptop/proxy. |
 | `-token` | acak | Token akses. Bisa juga diisi lewat env `DESK_TOKEN`. |
 | `-encoder` | `va` | `va` = GPU (VA-API), `openh264` = CPU (cadangan) |
 | `-bitrate` | `8000` | Bitrate maksimum (kbps) |
 | `-fps` | `30` | Batas frame per detik (layar 144 Hz tidak perlu dikirim 144 fps) |
 | `-relay` | `$DESK_RELAY_URL` | URL desk-relay, mis. `wss://desk.domainmu.com/agent`; kuncinya di env `DESK_RELAY_KEY` |
 | `-reset` | | Lupakan izin tersimpan dan tampilkan dialog GNOME lagi |
+| `-set-password` | | Atur password akses (disimpan sebagai hash), lalu keluar |
+
+## Aplikasi desk di laptop
+
+Panel kontrol kecil (GTK4 + libadwaita, Python bawaan sistem) untuk mengatur desk tanpa terminal:
+
+| Bagian | Fungsi |
+|---|---|
+| **desk aktif** | Saklar hidup/mati (`systemctl --user start/stop desk`), plus jumlah perangkat yang sedang terhubung |
+| **Nyalakan otomatis** | Menyala sendiri setiap kali login (`systemctl --user enable/disable desk`) |
+| **Akses dari HP** | Alamat (dengan tombol salin) dan QR untuk di-scan HP |
+| **Password** | Atur atau ganti password; desk langsung dinyalakan ulang supaya password baru berlaku |
+
+Pasang ke menu aplikasi, lalu cari **desk**:
+
+```bash
+sh ui/install.sh
+```
+
+- Menutup jendela tidak mematikan desk, karena desk berjalan sebagai service.
+- "Nyalakan otomatis" berarti menyala saat kamu **login** setelah laptop dinyalakan. Sebelum login, layar memang tidak bisa dijangkau portal GNOME. Kalau ingin langsung jalan tanpa mengetik password login, aktifkan *Automatic Login* di Settings → Users (dengan risiko: siapa pun yang menyalakan laptop langsung masuk).
+- Status dan QR dibaca dari `$XDG_RUNTIME_DIR/desk/` yang ditulis agent (hanya bisa dibaca akunmu). Password dikirim ke `desk -set-password` lewat stdin, jadi tidak muncul di daftar proses.
 
 ## Jalan otomatis saat login (systemd user service)
 
@@ -111,9 +173,38 @@ Perilaku saat sesi ditutup GNOME:
 - **Stop ditekan di indikator top bar**: agent berhenti dengan kode 0 dan **tidak** dinyalakan ulang, karena orang di depan layar berhak menghentikan remote. Nyalakan lagi dengan `systemctl --user start desk`.
 - **Layar terkunci**: GNOME menutup semua sesi remote. Agent menunggu sampai layar dibuka, lalu keluar dengan kode 1. systemd menyalakannya lagi dan sesi pulih tanpa dialog.
 
-## Akses dari internet: desk-relay di VPS
+## Akses dari luar rumah: Tailscale (cara yang dipakai)
 
-Arsitekturnya mirip AnyDesk/RustDesk: ada server perantara di internet.
+Tailscale menghubungkan laptop dan HP dalam satu jaringan pribadi terenkripsi (WireGuard). Port desk tidak pernah terbuka ke internet, tidak perlu port forwarding, dan tetap jalan di balik CGNAT. Gratis untuk pemakaian pribadi.
+
+1. **Laptop** (Ubuntu 26.04; ganti `resolute` dengan codename rilis lain):
+
+   ```bash
+   curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/resolute.noarmor.gpg | sudo tee /usr/share/keyrings/tailscale-archive-keyring.gpg >/dev/null
+   curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/resolute.tailscale-keyring.list | sudo tee /etc/apt/sources.list.d/tailscale.list
+   sudo apt-get update && sudo apt-get install -y tailscale
+   sudo tailscale up
+   ```
+
+2. **HP**: pasang aplikasi Tailscale, login dengan **akun yang sama**, lalu izinkan koneksi VPN.
+3. **Kunci desk ke Tailscale saja.** Ubah `ExecStart` di `~/.config/systemd/user/desk.service` menjadi:
+
+   ```ini
+   ExecStart=%h/Documents/kerja/upylon/desk/desk -addr tailscale:8090
+   ```
+
+   Lalu `systemctl --user daemon-reload && systemctl --user restart desk`. Agent mencari sendiri alamat Tailscale laptop (dan menunggu sampai 60 detik kalau Tailscale belum aktif saat login). HTTP maupun video hanya lewat Tailscale; dari Wi-Fi mana pun, port 8090 tertutup.
+
+   Output-nya menampilkan alamat dan QR berlabel **(Tailscale)**, mis. `http://100.x.y.z:8090/#token=...`. Alamat itu bisa dibuka dari jaringan mana saja selama Tailscale di HP berstatus Connected, termasuk dari Wi-Fi rumah (Tailscale otomatis memakai jalur lokal).
+4. Agar laptop tidak keluar dari tailnet setiap 180 hari: admin console Tailscale → Machines → laptop ini → **Disable key expiry**.
+
+Cek jalur dari laptop: `tailscale ping <ip-hp>`. Tulisan `via <ip publik>` berarti koneksi langsung; `via DERP(...)` berarti lewat relay Tailscale, dan bisa lebih lambat.
+
+Kalau di Android koneksi sering putus saat layar mati, matikan penghemat baterai untuk aplikasi Tailscale.
+
+## Alternatif: desk-relay di VPS
+
+Untuk akses tanpa aplikasi VPN di HP (cukup buka `https://domainmu`), arsitekturnya mirip AnyDesk/RustDesk: ada server perantara di internet. Butuh VPS dan domain.
 
 ```
 HP (browser) ──HTTPS──► desk-relay di VPS ◄── WebSocket KELUAR ── agent desk di laptop
@@ -179,9 +270,10 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dis
 
 ## Keamanan
 
-- Siapa pun yang punya token bisa mengendalikan layar sepenuhnya. Pakai token panjang dan jangan dibagikan.
-- Token dikirim di fragmen URL (`#`) dan header `Authorization`, jadi tidak tercatat di log server.
-- Video dan input WebRTC terenkripsi (DTLS/SRTP). Di LAN, halaman dan signaling masih **HTTP biasa**. Dari internet, selalu lewat **desk-relay dengan HTTPS**; jangan membuka port 8090 laptop ke publik.
+- Siapa pun yang punya token atau password bisa mengendalikan layar sepenuhnya. Mode password lebih aman karena QR dan bookmark tidak memuat rahasia.
+- Token dikirim di fragmen URL (`#`) dan header `Authorization`, jadi tidak tercatat di log server. Password tidak pernah ditulis ke URL.
+- Video dan input WebRTC terenkripsi (DTLS/SRTP). Di LAN, halaman dan signaling masih **HTTP biasa**. Dari internet, selalu lewat **Tailscale** (seluruh lalu lintas terenkripsi WireGuard) atau **desk-relay dengan HTTPS**. Jangan membuka port 8090 laptop ke publik.
+- Lewat Tailscale, semua perangkat di tailnet-mu bisa menjangkau port 8090; token tetap wajib. Kalau tailnet dipakai bersama orang lain, batasi lewat ACL Tailscale.
 
 ## Batasan saat ini
 

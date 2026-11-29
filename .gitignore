@@ -21,6 +21,8 @@ certs/
 *.crt
 
 # ---- File lokal / editor ----
+__pycache__/
+*.pyc
 *.log
 *.swp
 *~

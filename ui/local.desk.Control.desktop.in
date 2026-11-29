@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=desk
+Comment=Hidupkan/matikan remote desktop desk dan lihat QR untuk HP
+Exec=/usr/bin/python3 @DIR@/desk-control.py
+Icon=@DIR@/desk.svg
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=remote;desktop;tailscale;hp;
+StartupNotify=true

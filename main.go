@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -23,11 +24,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"
 )
 
 func main() {
-	addr := flag.String("addr", ":8090", "alamat HTTP untuk viewer di jaringan lokal")
+	addr := flag.String("addr", ":8090", `alamat HTTP viewer; "tailscale:8090" = hanya bisa diakses lewat Tailscale`)
 	tokenFlag := flag.String("token", "", "token akses (default: $DESK_TOKEN, kalau kosong dibuat acak)")
 	encoder := flag.String("encoder", "va", "encoder H.264: va (GPU) atau openh264 (CPU)")
 	bitrate := flag.Int("bitrate", 8000, "bitrate video maksimum (kbps)")
@@ -35,8 +37,21 @@ func main() {
 	reset := flag.Bool("reset", false, "lupakan izin tersimpan dan tampilkan dialog GNOME lagi")
 	relayURL := flag.String("relay", os.Getenv("DESK_RELAY_URL"),
 		"URL desk-relay di VPS, mis. wss://desk.domainmu.com/agent (kunci di env DESK_RELAY_KEY)")
+	setPass := flag.Bool("set-password", false, "atur password akses (disimpan sebagai hash di ~/.config/desk/env), lalu keluar")
 	flag.Parse()
 	log.SetFlags(log.Ltime)
+
+	cfgDir, err := os.UserConfigDir()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if *setPass {
+		if err := setPassword(filepath.Join(cfgDir, "desk", "env"), os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, "Gagal:", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	token := *tokenFlag
 	if token == "" {
@@ -47,15 +62,29 @@ func main() {
 		_, _ = rand.Read(b)
 		token = hex.EncodeToString(b)
 	}
+	access, err := newAuth(token, os.Getenv("DESK_PASSWORD_HASH"))
+	if err != nil {
+		log.Fatal(err)
+	}
 	relayKey := os.Getenv("DESK_RELAY_KEY")
 	if *relayURL != "" && relayKey == "" {
 		log.Fatal("mode relay butuh env DESK_RELAY_KEY (sama dengan DESK_AGENT_KEY di VPS)")
 	}
+	if *relayURL != "" && access.passwordMode() {
+		log.Fatal("mode relay belum mendukung password; pakai DESK_TOKEN untuk relay")
+	}
 
-	cfgDir, err := os.UserConfigDir()
+	// Buka port lebih dulu: kalau gagal (mis. Tailscale belum aktif), keluar
+	// sebelum sesi portal dibuat.
+	listenAddr, tsOnly, err := resolveListenAddr(*addr)
 	if err != nil {
 		log.Fatal(err)
 	}
+	ln, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	tokenFile := filepath.Join(cfgDir, "desk", "restore_token")
 	if *reset {
 		_ = os.Remove(tokenFile)
@@ -82,7 +111,15 @@ func main() {
 	// ditutup) cepat dibersihkan, jadi encoder tidak jalan sia-sia.
 	se := webrtc.SettingEngine{}
 	se.SetICETimeouts(3*time.Second, 8*time.Second, time.Second)
-	s := &server{token: token, portal: portal, track: track, capt: capt,
+	if tsOnly {
+		// Video dan input juga hanya lewat Tailscale: tanpa ini WebRTC ikut
+		// menawarkan alamat Wi-Fi laptop (192.168.x.x) ke viewer.
+		se.SetInterfaceFilter(func(name string) bool { return strings.HasPrefix(name, "tailscale") })
+		se.SetIPFilter(func(ip net.IP) bool { return tailscaleNet.Contains(ip) })
+		se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+		se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled) // mDNS tidak lewat Tailscale
+	}
+	s := &server{auth: access, portal: portal, track: track, capt: capt,
 		api: webrtc.NewAPI(webrtc.WithSettingEngine(se)), peers: map[string]*webrtc.PeerConnection{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.index)
@@ -90,10 +127,6 @@ func main() {
 	mux.HandleFunc("POST /offer", s.offer)
 	mux.HandleFunc("POST /bye", s.bye)
 
-	ln, err := net.Listen("tcp", *addr)
-	if err != nil {
-		log.Fatal(err)
-	}
 	httpSrv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
@@ -106,7 +139,19 @@ func main() {
 	if *relayURL != "" {
 		go s.runRelay(ctx, *relayURL, relayKey)
 	}
-	printURLs(ln.Addr().(*net.TCPAddr), token, relayViewerURL(*relayURL))
+	// Mode password: alamat dan QR tanpa rahasia, password diketik di viewer.
+	linkSecret := "#token=" + token
+	if access.passwordMode() {
+		linkSecret = ""
+	}
+	eps := printURLs(ln.Addr().(*net.TCPAddr), linkSecret, relayViewerURL(*relayURL))
+
+	// File status + QR untuk aplikasi desk di laptop (ui/desk-control.py).
+	var status *statusFile
+	if len(eps) > 0 {
+		status = newStatusFile(eps[0].link, eps[0].label, access.passwordMode())
+	}
+	capt.onViewers = status.SetViewers
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
@@ -120,6 +165,7 @@ func main() {
 	}
 	cancel()
 	capt.Stop()
+	status.Remove()
 	portal.Close()
 	os.Exit(code)
 }
@@ -172,12 +218,14 @@ func relayViewerURL(ws string) string {
 
 type endpoint struct{ link, label string }
 
-func printURLs(a *net.TCPAddr, token, relayBase string) {
+// printURLs mencetak alamat viewer beserta QR-nya. secret = "#token=..." di
+// mode token, atau "" di mode password (alamat & QR tanpa rahasia).
+func printURLs(a *net.TCPAddr, secret, relayBase string) []endpoint {
 	var eps []endpoint
 	if relayBase != "" {
-		eps = append(eps, endpoint{relayBase + "#token=" + token, "internet, lewat relay"})
+		eps = append(eps, endpoint{relayBase + secret, "internet, lewat relay"})
 	}
-	lan := func(host string) string { return fmt.Sprintf("http://%s:%d/#token=%s", host, a.Port, token) }
+	lan := func(host string) string { return fmt.Sprintf("http://%s:%d/%s", host, a.Port, secret) }
 	if a.IP == nil || a.IP.IsUnspecified() {
 		ifaces, _ := net.Interfaces()
 		for _, ifc := range ifaces {
@@ -198,7 +246,11 @@ func printURLs(a *net.TCPAddr, token, relayBase string) {
 			}
 		}
 	} else if !a.IP.IsLoopback() {
-		eps = append(eps, endpoint{lan(a.IP.String()), "alamat ini"})
+		label := "alamat ini"
+		if tailscaleNet.Contains(a.IP) {
+			label = "Tailscale"
+		}
+		eps = append(eps, endpoint{lan(a.IP.String()), label})
 	}
 
 	fmt.Println()
@@ -206,7 +258,13 @@ func printURLs(a *net.TCPAddr, token, relayBase string) {
 	for _, ep := range eps {
 		fmt.Printf("    %s   (%s)\n", ep.link, ep.label)
 	}
-	fmt.Printf("    %s   (komputer ini)\n\n", lan("localhost"))
+	if a.IP == nil || a.IP.IsUnspecified() || a.IP.IsLoopback() {
+		fmt.Printf("    %s   (komputer ini)\n", lan("localhost"))
+	}
+	if secret == "" {
+		fmt.Println("  Mode password: alamat dan QR ini aman dibagikan; viewer akan meminta password.")
+	}
+	fmt.Println()
 	for _, ep := range eps {
 		fmt.Printf("  Scan dengan HP (%s):\n\n", ep.label)
 		if err := printQR(os.Stdout, ep.link); err != nil {
@@ -214,10 +272,47 @@ func printURLs(a *net.TCPAddr, token, relayBase string) {
 		}
 		fmt.Println()
 	}
+	return eps
 }
 
 // Tailscale memberi tiap perangkat alamat 100.64.0.0/10 di antarmuka tailscale0.
 var tailscaleNet = &net.IPNet{IP: net.IPv4(100, 64, 0, 0).To4(), Mask: net.CIDRMask(10, 32)}
+
+// resolveListenAddr mengganti host "tailscale" dengan alamat IPv4 Tailscale
+// laptop. Kalau Tailscale belum aktif (mis. baru login), tunggu sampai 60 detik.
+func resolveListenAddr(addr string) (string, bool, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", false, err
+	}
+	if host != "tailscale" {
+		return addr, false, nil
+	}
+	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(2 * time.Second) {
+		if ip := tailscaleIPv4(); ip != nil {
+			return net.JoinHostPort(ip.String(), port), true, nil
+		}
+		if time.Now().After(deadline) {
+			return "", true, errors.New("Tailscale belum aktif (tailscale0 tidak punya alamat 100.x); jalankan: sudo tailscale up")
+		}
+	}
+}
+
+func tailscaleIPv4() net.IP {
+	ifaces, _ := net.Interfaces()
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || !strings.HasPrefix(ifc.Name, "tailscale") {
+			continue
+		}
+		addrs, _ := ifc.Addrs()
+		for _, a := range addrs {
+			if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil && tailscaleNet.Contains(ipn.IP) {
+				return ipn.IP.To4()
+			}
+		}
+	}
+	return nil
+}
 
 func isTailscale(name string, ip net.IP) bool {
 	return strings.HasPrefix(name, "tailscale") || tailscaleNet.Contains(ip)

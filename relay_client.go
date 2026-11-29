@@ -78,7 +78,7 @@ func (s *server) relayOnce(ctx context.Context, url, key string) error {
 
 	// Relay hanya menerima hash token: cukup untuk memeriksa viewer, tapi
 	// token aslinya tidak pernah tersimpan di VPS.
-	sum := sha256.Sum256([]byte(s.token))
+	sum := sha256.Sum256([]byte(s.auth.token)) // mode relay hanya untuk mode token
 	if err := write(relayMsg{Type: "hello", TokenHash: hex.EncodeToString(sum[:])}); err != nil {
 		return err
 	}
@@ -117,7 +117,7 @@ func (s *server) relayOnce(ctx context.Context, url, key string) error {
 				reply := relayMsg{Type: "answer", ReqID: m.ReqID}
 				// Token diperiksa lagi di sini (selain di relay): relay yang
 				// dibobol tetap tidak bisa membuat viewer tanpa token asli.
-				if !s.checkAuth(m.Auth) {
+				if ok, _ := s.auth.check(m.Auth, "relay "+m.From); !ok {
 					log.Printf("viewer relay %s: token salah", m.From)
 					reply.Error = "token salah"
 				} else if sdp, id, err := s.newViewer(m.SDP, m.ICEServers, "relay "+m.From); err != nil {

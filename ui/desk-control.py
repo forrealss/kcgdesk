@@ -1,0 +1,293 @@
+#!/usr/bin/python3
+"""desk: panel kontrol di laptop.
+
+Hidupkan/matikan desk, atur agar menyala otomatis saat login, lihat alamat
+dan QR untuk HP, serta ganti password. desk sendiri berjalan sebagai service
+systemd user (desk.service); aplikasi ini hanya mengendalikannya, jadi
+menutup jendela tidak mematikan desk.
+"""
+
+import json
+import os
+import subprocess
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+
+APP_ID = "local.desk.Control"
+SERVICE = "desk.service"
+HERE = os.path.dirname(os.path.realpath(__file__))
+DESK = os.path.join(os.path.dirname(HERE), "desk")  # binary agent di folder proyek
+RUNTIME = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "desk")
+ENV_FILE = os.path.join(GLib.get_user_config_dir(), "desk", "env")
+
+CSS = """
+.qr-frame { background: white; border-radius: 12px; padding: 12px; }
+.footnote { opacity: 0.7; }
+"""
+
+
+def systemctl(*args):
+    """systemctl --user yang cepat (cek status). Kosong kalau gagal."""
+    try:
+        r = subprocess.run(["systemctl", "--user", *args, SERVICE],
+                           capture_output=True, text=True, timeout=3)
+        return r.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def read_status():
+    """Status yang ditulis agent desk (alamat, jumlah perangkat, mode password)."""
+    try:
+        with open(os.path.join(RUNTIME, "status.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def password_configured():
+    try:
+        with open(ENV_FILE, encoding="utf-8") as f:
+            return any(line.startswith("DESK_PASSWORD_HASH=") for line in f)
+    except OSError:
+        return False
+
+
+class Window(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="desk", default_width=440, default_height=740)
+        self.busy = False     # sedang menyalakan/mematikan
+        self.syncing = False  # sedang menyamakan saklar dengan status asli (bukan klik user)
+        self.qr_key = None    # mtime qr.svg yang sedang tampil
+
+        self.toasts = Adw.ToastOverlay()
+        view = Adw.ToolbarView()
+        view.add_top_bar(Adw.HeaderBar())
+        page = Adw.PreferencesPage()
+
+        # desk: hidup/mati dan otomatis saat login
+        group = Adw.PreferencesGroup()
+        self.active_row = Adw.SwitchRow(title="desk aktif", subtitle="…")
+        self.auto_row = Adw.SwitchRow(title="Nyalakan otomatis",
+                                      subtitle="Menyala sendiri setiap kali kamu login ke Ubuntu")
+        group.add(self.active_row)
+        group.add(self.auto_row)
+        page.add(group)
+
+        # akses dari HP: alamat + QR
+        self.access_group = Adw.PreferencesGroup(title="Akses dari HP")
+        self.url_row = Adw.ActionRow(title="Alamat", subtitle="…", subtitle_selectable=True)
+        self.copy_btn = Gtk.Button(icon_name="edit-copy-symbolic", valign=Gtk.Align.CENTER,
+                                   tooltip_text="Salin alamat")
+        self.copy_btn.add_css_class("flat")
+        self.copy_btn.connect("clicked", self.on_copy)
+        self.url_row.add_suffix(self.copy_btn)
+        self.access_group.add(self.url_row)
+        self.qr = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN,
+                              alternative_text="QR alamat desk")
+        self.qr.set_size_request(232, 232)
+        self.qr_frame = Gtk.Box(halign=Gtk.Align.CENTER, margin_top=12)
+        self.qr_frame.add_css_class("qr-frame")
+        self.qr_frame.append(self.qr)
+        self.access_group.add(self.qr_frame)
+        page.add(self.access_group)
+
+        # keamanan: password
+        group = Adw.PreferencesGroup(title="Keamanan")
+        self.pass_row = Adw.ActionRow(title="Password", subtitle="…")
+        self.pass_btn = Gtk.Button(label="Ganti…", valign=Gtk.Align.CENTER)
+        self.pass_btn.connect("clicked", self.on_password)
+        self.pass_row.add_suffix(self.pass_btn)
+        group.add(self.pass_row)
+        note = Gtk.Label(label="Menutup jendela ini tidak mematikan desk.", wrap=True, margin_top=18)
+        note.add_css_class("footnote")
+        group.add(note)
+        page.add(group)
+
+        view.set_content(page)
+        self.toasts.set_child(view)
+        self.set_content(self.toasts)
+
+        self.active_row.connect("notify::active", self.on_active_toggled)
+        self.auto_row.connect("notify::active", self.on_auto_toggled)
+        self.refresh()
+        GLib.timeout_add_seconds(2, self.refresh)
+
+    # ---------- status ----------
+    def refresh(self):
+        state = systemctl("is-active")  # active / activating / inactive / failed
+        enabled = systemctl("is-enabled") == "enabled"
+        st = read_status() if state == "active" else None
+
+        self.syncing = True
+        if not self.busy:
+            self.active_row.set_active(state in ("active", "activating"))
+        self.auto_row.set_active(enabled)
+        self.syncing = False
+
+        if not self.busy:
+            if state == "active":
+                n = st.get("viewers", 0) if st else 0
+                self.active_row.set_subtitle(
+                    f"Menyala · {n} perangkat terhubung" if n else "Menyala · belum ada perangkat terhubung")
+            elif state == "activating":
+                self.active_row.set_subtitle("Menyalakan…")
+            elif state == "failed":
+                self.active_row.set_subtitle("Gagal menyala. Cek log: journalctl --user -u desk")
+            else:
+                self.active_row.set_subtitle("Mati")
+
+        has_pass = st.get("password", False) if st else password_configured()
+        if st:
+            self.url_row.set_subtitle(st.get("url", ""))
+            self.copy_btn.set_sensitive(True)
+            self.access_group.set_description(
+                "Scan dari HP yang tersambung ke Tailscale. Alamat ini aman dibagikan karena desk meminta password."
+                if has_pass else
+                "QR ini memuat token akses, jadi jangan dibagikan. Atur password agar QR aman dibagikan.")
+            self.show_qr()
+        else:
+            self.url_row.set_subtitle("Nyalakan desk untuk menampilkan alamat")
+            self.copy_btn.set_sensitive(False)
+            self.access_group.set_description(None)
+            self.qr_frame.set_visible(False)
+            self.qr_key = None
+
+        self.pass_row.set_subtitle(
+            "Aktif · diminta setiap membuka desk di HP" if has_pass else "Belum diatur · akses memakai token di QR")
+        self.pass_btn.set_label("Ganti…" if has_pass else "Atur…")
+        return GLib.SOURCE_CONTINUE
+
+    def show_qr(self):
+        path = os.path.join(RUNTIME, "qr.svg")
+        try:
+            key = os.stat(path).st_mtime_ns
+        except OSError:
+            self.qr_frame.set_visible(False)
+            return
+        if key != self.qr_key:
+            self.qr.set_file(Gio.File.new_for_path(path))
+            self.qr_key = key
+        self.qr_frame.set_visible(True)
+
+    # ---------- aksi ----------
+    def run(self, argv, done, ok_msg, stdin_text=None):
+        """Jalankan perintah tanpa membekukan jendela; done(ok, pesan)."""
+        flags = Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE
+        if stdin_text is not None:
+            flags |= Gio.SubprocessFlags.STDIN_PIPE
+        try:
+            proc = Gio.Subprocess.new(argv, flags)
+        except GLib.Error as e:
+            done(False, "Gagal: " + e.message)
+            return
+
+        def finished(p, res):
+            try:
+                _, _out, err = p.communicate_utf8_finish(res)
+                ok = p.get_successful()
+            except GLib.Error as e:
+                ok, err = False, e.message
+            lines = (err or "").strip().splitlines()
+            done(ok, ok_msg if ok else "Gagal: " + (lines[-1] if lines else "perintah tidak berhasil"))
+
+        proc.communicate_utf8_async(stdin_text, None, finished)
+
+    def finish(self, ok, msg):
+        self.busy = False
+        self.toast(msg)
+        self.refresh()
+
+    def toast(self, text):
+        self.toasts.add_toast(Adw.Toast(title=text, timeout=3))
+
+    def on_active_toggled(self, row, _pspec):
+        if self.syncing:
+            return
+        on = row.get_active()
+        self.busy = True
+        row.set_subtitle("Menyalakan…" if on else "Mematikan…")
+        self.run(["systemctl", "--user", "start" if on else "stop", SERVICE], self.finish,
+                 "desk dinyalakan" if on else "desk dimatikan")
+
+    def on_auto_toggled(self, row, _pspec):
+        if self.syncing:
+            return
+        on = row.get_active()
+        self.run(["systemctl", "--user", "enable" if on else "disable", SERVICE], self.finish,
+                 "desk akan menyala otomatis saat login" if on else "desk tidak lagi menyala otomatis")
+
+    def on_copy(self, _btn):
+        st = read_status()
+        if st and st.get("url"):
+            self.get_clipboard().set(st["url"])
+            self.toast("Alamat disalin")
+
+    def on_password(self, _btn):
+        dialog = Adw.AlertDialog(
+            heading="Password desk",
+            body="Diminta setiap kali membuka desk di HP. Minimal 8 karakter. "
+                 "Password lama, termasuk yang tersimpan di HP, langsung tidak berlaku.")
+        box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        box.add_css_class("boxed-list")
+        p1 = Adw.PasswordEntryRow(title="Password baru")
+        p2 = Adw.PasswordEntryRow(title="Ulangi password")
+        box.append(p1)
+        box.append(p2)
+        dialog.set_extra_child(box)
+        dialog.add_response("cancel", "Batal")
+        dialog.add_response("save", "Simpan")
+        dialog.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_response_enabled("save", False)
+        dialog.set_default_response("save")
+        dialog.set_close_response("cancel")
+
+        def validate(*_):
+            a, b = p1.get_text(), p2.get_text()
+            dialog.set_response_enabled("save", len(a) >= 8 and a == b)
+            if b and a != b:
+                p2.add_css_class("error")
+            else:
+                p2.remove_css_class("error")
+
+        p1.connect("changed", validate)
+        p2.connect("changed", validate)
+        dialog.connect("response", lambda _d, resp: resp == "save" and self.save_password(p1.get_text()))
+        dialog.present(self)
+
+    def save_password(self, password):
+        def saved(ok, msg):
+            if not ok:
+                self.toast(msg)
+            elif systemctl("is-active") == "active":
+                # terapkan sekarang; HP yang sedang terhubung diminta password baru
+                self.run(["systemctl", "--user", "restart", SERVICE], self.finish,
+                         "Password disimpan; desk dinyalakan ulang")
+            else:
+                self.finish(True, "Password disimpan")
+
+        # lewat stdin, bukan argumen: password tidak muncul di daftar proses
+        self.run([DESK, "-set-password"], saved, "Password disimpan", stdin_text=password + "\n")
+
+
+class App(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+
+    def do_startup(self):
+        Adw.Application.do_startup(self)
+        css = Gtk.CssProvider()
+        css.load_from_string(CSS)
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def do_activate(self):
+        (self.props.active_window or Window(self)).present()
+
+
+if __name__ == "__main__":
+    raise SystemExit(App().run(None))
