@@ -61,6 +61,10 @@ type relay struct {
 	turnSecret string
 	turnPort   int
 
+	// Cloudflare Realtime TURN (cfturn.go). Kalau terisi, TURN bawaan mati.
+	cfKeyID string
+	cfToken string
+
 	mu        sync.Mutex
 	agent     *websocket.Conn
 	tokenHash []byte
@@ -91,23 +95,37 @@ func main() {
 	if *domain == "" || len(key) < 16 {
 		log.Fatal("wajib: -domain (atau DESK_DOMAIN) dan env DESK_AGENT_KEY minimal 16 karakter")
 	}
-	ip := net.ParseIP(*publicIP).To4()
-	if ip == nil {
-		ip = resolveIPv4(*domain)
-	}
-	if ip == nil {
-		log.Fatalf("IP publik tidak diketahui: isi -public-ip atau pastikan DNS %s sudah mengarah ke VPS", *domain)
-	}
+	r := &relay{domain: *domain, agentKey: key, pending: map[string]chan relayMsg{},
+		cfKeyID: os.Getenv("DESK_CF_TURN_KEY_ID"), cfToken: os.Getenv("DESK_CF_TURN_TOKEN")}
 
-	secret := make([]byte, 32)
-	_, _ = rand.Read(secret)
-	r := &relay{domain: *domain, agentKey: key, turnSecret: hex.EncodeToString(secret),
-		turnPort: *turnPort, pending: map[string]chan relayMsg{}}
-
-	if err := startTURN(ip, *turnPort, *turnMin, *turnMax, *domain, r.turnSecret); err != nil {
-		log.Fatalf("TURN: %v", err)
+	switch {
+	case r.cfKeyID != "" && r.cfToken != "":
+		// TURN Cloudflare: tidak butuh IP publik maupun port UDP di VPS.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, err := r.fetchCloudflareICE(ctx)
+		cancel()
+		if err != nil {
+			log.Fatalf("TURN Cloudflare tidak bisa dipakai, cek DESK_CF_TURN_KEY_ID/DESK_CF_TURN_TOKEN: %v", err)
+		}
+		log.Printf("TURN: Cloudflare Realtime (key %s), TURN bawaan tidak dijalankan", r.cfKeyID)
+	case r.cfKeyID != "" || r.cfToken != "":
+		log.Fatal("DESK_CF_TURN_KEY_ID dan DESK_CF_TURN_TOKEN harus diisi berdua")
+	default:
+		ip := net.ParseIP(*publicIP).To4()
+		if ip == nil {
+			ip = resolveIPv4(*domain)
+		}
+		if ip == nil {
+			log.Fatalf("IP publik tidak diketahui: isi -public-ip atau pastikan DNS %s sudah mengarah ke VPS", *domain)
+		}
+		secret := make([]byte, 32)
+		_, _ = rand.Read(secret)
+		r.turnSecret, r.turnPort = hex.EncodeToString(secret), *turnPort
+		if err := startTURN(ip, *turnPort, *turnMin, *turnMax, *domain, r.turnSecret); err != nil {
+			log.Fatalf("TURN: %v", err)
+		}
+		log.Printf("TURN di :%d (UDP+TCP), alamat relay %s port %d-%d", *turnPort, ip, *turnMin, *turnMax)
 	}
-	log.Printf("TURN di :%d (UDP+TCP), alamat relay %s port %d-%d", *turnPort, ip, *turnMin, *turnMax)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", r.index)
@@ -195,7 +213,10 @@ func startTURN(publicIP net.IP, port, minPort, maxPort int, realm, secret string
 }
 
 // iceServers membuat kredensial TURN sementara (2 jam) untuk viewer/agent.
-func (r *relay) iceServers(user string) []iceServer {
+func (r *relay) iceServers(ctx context.Context, user string) []iceServer {
+	if r.cfKeyID != "" {
+		return r.cloudflareICE(ctx)
+	}
 	name, pass, err := turn.GenerateLongTermTURNRESTCredentials(r.turnSecret, user, 2*time.Hour)
 	if err != nil {
 		log.Printf("kredensial TURN: %v", err)
@@ -212,7 +233,11 @@ func (r *relay) iceServers(user string) []iceServer {
 
 func clientIP(req *http.Request) string {
 	host, _, _ := net.SplitHostPort(req.RemoteAddr)
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() { // di belakang nginx/caddy
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() { // di belakang nginx/caddy/Cloudflare Tunnel
+		// Diisi Cloudflare sendiri; X-Forwarded-For bisa dipalsukan browser.
+		if v := req.Header.Get("Cf-Connecting-Ip"); v != "" {
+			return v
+		}
 		if v := req.Header.Get("X-Real-IP"); v != "" {
 			return v
 		}
@@ -253,7 +278,7 @@ func (r *relay) config(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"iceServers": r.iceServers("viewer")})
+	_ = json.NewEncoder(w).Encode(map[string]any{"iceServers": r.iceServers(req.Context(), "viewer")})
 }
 
 func (r *relay) offer(w http.ResponseWriter, req *http.Request) {
@@ -289,7 +314,7 @@ func (r *relay) offer(w http.ResponseWriter, req *http.Request) {
 	}()
 
 	msg := relayMsg{Type: "offer", ReqID: id, SDP: o.SDP, Auth: req.Header.Get("Authorization"),
-		From: clientIP(req), ICEServers: r.iceServers("agent")}
+		From: clientIP(req), ICEServers: r.iceServers(req.Context(), "agent")}
 	if err := r.send(conn, msg); err != nil {
 		http.Error(w, "gagal menghubungi komputer", http.StatusBadGateway)
 		return

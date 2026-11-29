@@ -125,6 +125,14 @@ HP (browser) ──HTTPS──► desk-relay di VPS ◄── WebSocket KELUAR �
 - TURN hanya memberi kredensial sementara (2 jam) ke viewer yang lolos token, dan menolak relay ke alamat internal VPS.
 - Video lewat relay hanya kalau koneksi langsung gagal. Bar statistik viewer menulis **langsung** atau **lewat relay**.
 
+### Pilihan: TURN dari Cloudflare (VPS tanpa port UDP)
+
+Kalau VPS di belakang NAT atau relay dijalankan di balik Cloudflare Tunnel, isi
+`DESK_CF_TURN_KEY_ID` dan `DESK_CF_TURN_TOKEN` (Cloudflare → Realtime → TURN Server).
+Relay lalu tidak menjalankan TURN sendiri dan memberi viewer kredensial TURN Cloudflare
+(UDP, TCP, dan TLS 443). Firewall VPS tidak perlu dibuka, cukup `DESK_TLS=off` di belakang tunnel.
+Langkah DNS dan firewall di bawah hanya untuk TURN bawaan.
+
 ### 1. Siapkan VPS
 
 1. **DNS**: A record `desk.domainmu.com` → IP publik VPS. Kalau pakai Cloudflare, set **DNS only** (awan abu-abu), karena TURN butuh UDP langsung.
@@ -179,7 +187,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dis
 
 - Hanya jalan di sesi yang sudah login **dan tidak terkunci**. Layar login GDM dan lock screen tidak terjangkau portal. Ini pembatasan GNOME/Wayland, bukan bug.
 - Satu monitor (stream pertama), tanpa audio, clipboard, dan transfer file.
-- desk-relay melayani satu komputer. TURN lewat TCP/TLS 443 belum ada, untuk jaringan yang memblokir UDP dan port 3478.
+- desk-relay melayani satu komputer. TURN lewat TCP/TLS 443 hanya tersedia dengan TURN Cloudflare.
 - Shortcut browser seperti Ctrl+W tidak bisa ditangkap, kecuali di layar penuh dengan Keyboard Lock (Chrome, di localhost/HTTPS).
 - Input memakai method D-Bus portal `Notify*`. Bisa ditingkatkan ke libei (`ConnectToEIS`) supaya overhead lebih kecil.
 
