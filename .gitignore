@@ -1,6 +1,6 @@
 # ---- Binary hasil build (buat ulang dengan `go build`) ----
-/desk
-/desk-relay
+/kcgdesk
+/kcgdesk-relay
 /dist/
 *.test
 *.out
@@ -11,7 +11,7 @@
 .env
 .env.*
 !*.env.example
-# Salinan file dari ~/.config/desk/ (env, izin portal)
+# Salinan file dari ~/.config/kcgdesk/ (env, izin portal)
 /env
 restore_token
 # Sertifikat & kunci TLS (cache Let's Encrypt kalau relay dijalankan lokal)

@@ -1,4 +1,4 @@
-module desk
+module kcgdesk
 
 go 1.26.8
 

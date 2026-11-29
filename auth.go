@@ -4,7 +4,7 @@ package main
 //   - token:    DESK_TOKEN acak, ikut di URL/QR (#token=...). Praktis, tapi QR
 //               atau bookmark yang terlihat orang lain bisa dipakai masuk.
 //   - password: DESK_PASSWORD_HASH (bcrypt). URL/QR tanpa rahasia; password
-//               diketik di viewer. Diatur dengan `desk -set-password`.
+//               diketik di viewer. Diatur dengan `kcgdesk -set-password`.
 // Di kedua mode, tebakan yang salah dibatasi per alamat IP.
 
 import (
@@ -52,7 +52,7 @@ func newAuth(token, passwordHash string) (*auth, error) {
 			_, err = bcrypt.Cost(h)
 		}
 		if err != nil {
-			return nil, errors.New("DESK_PASSWORD_HASH tidak valid; atur ulang dengan: desk -set-password")
+			return nil, errors.New("DESK_PASSWORD_HASH tidak valid; atur ulang dengan: kcgdesk -set-password")
 		}
 		a.hash, a.token = h, ""
 	}
@@ -112,7 +112,7 @@ func (a *auth) blocked(ip string) time.Duration {
 
 // setPassword menyimpan hash bcrypt password baru ke file env service dan
 // membuang token lama. Di terminal: password diminta dua kali tanpa
-// ditampilkan. Tanpa terminal (dipanggil aplikasi desk di laptop): password
+// ditampilkan. Tanpa terminal (dipanggil aplikasi kcgdesk di laptop): password
 // dibaca dari satu baris stdin, jadi tidak pernah muncul di daftar proses.
 func setPassword(envPath string, stdin io.Reader) error {
 	fd := int(os.Stdin.Fd())
@@ -173,6 +173,6 @@ func setPassword(envPath string, stdin io.Reader) error {
 		return err
 	}
 	fmt.Printf("Password tersimpan (sebagai hash) di %s.\n", envPath)
-	fmt.Println("Terapkan dengan: systemctl --user restart desk")
+	fmt.Println("Terapkan dengan: systemctl --user restart kcgdesk")
 	return nil
 }

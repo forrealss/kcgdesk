@@ -80,7 +80,8 @@ func (c *Capturer) SetProfile(kbps, fps, maxWidth int) (changed bool, err error)
 // outputSize: ukuran keluaran video; 0,0 = resolusi asli. Rasio dijaga dan
 // tingginya dibulatkan genap (syarat encoder H.264 4:2:0).
 func (c *Capturer) outputSize() (int, int) {
-	w, h := int(c.portal.Stream.Width), int(c.portal.Stream.Height)
+	st := c.portal.CurrentStream()
+	w, h := int(st.Width), int(st.Height)
 	if c.maxWidth <= 0 || w <= 0 || h <= 0 || w <= c.maxWidth {
 		return 0, 0
 	}
@@ -203,7 +204,7 @@ func (c *Capturer) killLocked() bool {
 
 func (c *Capturer) spawn() (*exec.Cmd, *os.File, error) {
 	outW, outH := c.outputSize()
-	desc, err := pipeline(c.encoder, c.portal.Stream.NodeID, c.bitrate, c.fps, outW, outH)
+	desc, err := pipeline(c.encoder, c.portal.CurrentStream().NodeID, c.bitrate, c.fps, outW, outH)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -222,7 +223,7 @@ func (c *Capturer) spawn() (*exec.Cmd, *os.File, error) {
 	cmd.ExtraFiles = []*os.File{pw, w} // jadi fd 3 dan fd 4 di proses anak
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL} // ikut mati kalau desk mati
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL} // ikut mati kalau kcgdesk mati
 	if err := cmd.Start(); err != nil {
 		r.Close()
 		return nil, nil, fmt.Errorf("gst-launch-1.0: %w", err)

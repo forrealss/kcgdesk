@@ -1,7 +1,7 @@
 package main
 
-// File status untuk aplikasi desk di laptop (ui/desk-control.py):
-// $XDG_RUNTIME_DIR/desk/status.json dan qr.svg. Foldernya hanya bisa dibaca
+// File status untuk aplikasi kcgdesk di laptop (ui/kcgdesk-control.py):
+// $XDG_RUNTIME_DIR/kcgdesk/status.json dan qr.svg. Foldernya hanya bisa dibaca
 // user ini, dan dihapus saat agent berhenti.
 
 import (
@@ -23,6 +23,7 @@ type statusFile struct {
 		URL      string `json:"url"`
 		Label    string `json:"label"`
 		Viewers  int    `json:"viewers"`
+		Sharing  bool   `json:"sharing"` // sesi berbagi layar GNOME sedang terbuka
 		Password bool   `json:"password"`
 		PID      int    `json:"pid"`
 		Started  string `json:"started"`
@@ -36,7 +37,7 @@ func newStatusFile(url, label string, password bool) *statusFile {
 	if rt == "" {
 		return nil
 	}
-	dir := filepath.Join(rt, "desk")
+	dir := filepath.Join(rt, "kcgdesk")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil
 	}
@@ -54,6 +55,16 @@ func (s *statusFile) SetViewers(n int) {
 	}
 	s.mu.Lock()
 	s.st.Viewers = n
+	s.mu.Unlock()
+	s.write()
+}
+
+func (s *statusFile) SetSharing(on bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.st.Sharing = on
 	s.mu.Unlock()
 	s.write()
 }

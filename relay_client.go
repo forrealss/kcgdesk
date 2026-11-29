@@ -1,6 +1,6 @@
 package main
 
-// Mode relay: agent membuka koneksi WebSocket KELUAR ke desk-relay di VPS.
+// Mode relay: agent membuka koneksi WebSocket KELUAR ke kcgdesk-relay di VPS.
 // Browser terhubung ke relay lewat HTTPS, lalu relay meneruskan offer/answer
 // WebRTC lewat koneksi ini. Karena koneksinya keluar dari laptop, tidak perlu
 // IP publik atau port forwarding, dan tetap jalan di balik CGNAT.
@@ -19,7 +19,7 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-// relayMsg adalah protokol agent <-> desk-relay (JSON per pesan WebSocket).
+// relayMsg adalah protokol agent <-> kcgdesk-relay (JSON per pesan WebSocket).
 type relayMsg struct {
 	Type       string             `json:"type"` // hello, offer, answer, bye
 	ReqID      string             `json:"req,omitempty"`
@@ -130,7 +130,7 @@ func (s *server) relayOnce(ctx context.Context, url, key string) error {
 				}
 			}(m)
 		case "bye":
-			s.closeViewer(m.Viewer)
+			s.closeViewer(m.Viewer, false)
 		}
 	}
 }

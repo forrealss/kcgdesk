@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-<title>desk</title>
+<title>kcgdesk</title>
 <style>
   :root {
     --bg: #0b0c0e;
@@ -27,6 +27,8 @@
   button.primary { background: var(--accent); border-color: var(--accent); color: #0b0c0e; font-weight: 600; }
   button.on { border-color: var(--accent); color: var(--accent); }
   button.locked { background: var(--accent); border-color: var(--accent); color: #0b0c0e; font-weight: 600; }
+  button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); flex-shrink: 0; }
+  button.danger:hover { background: color-mix(in srgb, var(--bad) 14%, transparent); }
 
   /* bar atas */
   #bar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; min-height: 40px;
@@ -103,7 +105,8 @@
   .panel .row { display: flex; justify-content: flex-end; margin-top: 10px; }
   .panel input[type=range] { width: 100%; accent-color: var(--accent); }
 
-  body.touch .desk-only, body:not(.touch) .touch-only { display: none !important; }
+  body.touch .pc-only, body:not(.touch) .touch-only { display: none !important; }
+  body.touch #logout { margin-left: auto; } /* di HP: tombol Keluar di pojok kanan atas */
   body.touch #sheet { align-items: flex-end; padding: 0; }
   body.touch .panel { max-width: none; max-height: 78vh; border-radius: 14px 14px 0 0;
     padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
@@ -116,10 +119,10 @@
 <body>
 <div id="app">
   <header id="bar">
-    <div class="brand"><span id="dot"></span><strong>desk</strong><span id="status">Menghubungkan…</span></div>
+    <div class="brand"><span id="dot"></span><strong>kcgdesk</strong><span id="status">Menghubungkan…</span></div>
     <div id="stats"></div>
-    <span id="kbd" class="desk-only" title="Klik layar untuk mengirim keyboard ke Ubuntu">Keyboard: lokal</span>
-    <div class="actions desk-only">
+    <span id="kbd" class="pc-only" title="Klik layar untuk mengirim keyboard ke Ubuntu">Keyboard: lokal</span>
+    <div class="actions pc-only">
       <button type="button" data-sheet="quality">Kualitas</button>
       <button type="button" data-sheet="view">Tampilan</button>
       <button type="button" data-sheet="shortcuts">Pintasan</button>
@@ -127,6 +130,7 @@
       <button type="button" id="fs">Layar penuh</button>
       <button type="button" id="reconnect">Sambung ulang</button>
     </div>
+    <button type="button" id="logout" class="danger" title="Putuskan koneksi ke laptop">Keluar</button>
   </header>
   <main id="stage" tabindex="0">
     <video id="video" autoplay muted playsinline disablepictureinpicture></video>
@@ -194,10 +198,10 @@ function askPassword(reason) {
   overlay.innerHTML = `<div class="card">
       <strong>Masukkan password</strong>
       <p></p>
-      <form><input type="password" autocomplete="current-password" placeholder="password desk" required>
+      <form><input type="password" autocomplete="current-password" placeholder="password kcgdesk" required>
       <button class="primary">Masuk</button></form>
       <label class="remember"><input type="checkbox"> Ingat di perangkat ini</label></div>`;
-  overlay.querySelector("p").textContent = reason || "Password yang diatur di laptop dengan desk -set-password.";
+  overlay.querySelector("p").textContent = reason || "Password yang diatur di laptop dengan kcgdesk -set-password.";
   overlay.querySelector(".remember input").checked = pref.get("remember", "0") === "1";
   overlay.hidden = false;
   setStatus("Butuh password", "bad");
@@ -223,13 +227,34 @@ async function rejected(res) {
 }
 
 // ---------- koneksi WebRTC ----------
-function teardown() {
+function teardown(logout = false) {
   stopStats();
   releaseAll();
   // sendBeacon tetap terkirim walau tab sedang ditutup; pc.close() saja tidak sampai ke agent.
-  if (viewerId) { try { navigator.sendBeacon("bye?id=" + encodeURIComponent(viewerId)); } catch (_) {} }
+  // logout=1: berbagi layar di laptop langsung dimatikan, tanpa jeda.
+  if (viewerId) {
+    try { navigator.sendBeacon("bye?id=" + encodeURIComponent(viewerId) + (logout ? "&logout=1" : "")); } catch (_) {}
+  }
   if (pc) { pc.onconnectionstatechange = null; pc.close(); }
   pc = null; dc = null; viewerId = null;
+}
+
+// Tombol Keluar: putuskan koneksi tanpa menyambung ulang. Password di memori
+// ikut dibuang (kecuali dicentang "Ingat di perangkat ini"), jadi masuk lagi
+// perlu password.
+function logout() {
+  clearTimeout(retryTimer);
+  connectGen++; // batalkan sambungan yang mungkin sedang berjalan
+  ime.blur();
+  closeSheet();
+  teardown(true);
+  if (pref.get("remember", "0") !== "1") secret = "";
+  overlay.innerHTML = `<div class="card"><strong>Kamu sudah keluar</strong>
+      <p>Koneksi ke laptop sudah diputus.</p>
+      <button type="button" class="primary">Masuk lagi</button></div>`;
+  overlay.querySelector("button").onclick = () => connect();
+  overlay.hidden = false;
+  setStatus("Keluar", "bad");
 }
 
 function scheduleRetry(ms = 2500) {
@@ -1011,6 +1036,7 @@ $("kb").onclick = () => {
 };
 $("keysbtn").onclick = () => showKeys($("keys").hidden);
 $("reconnect").onclick = () => connect();
+$("logout").onclick = logout;
 async function toggleFullscreen() {
   if (document.fullscreenElement) { await document.exitFullscreen(); return; }
   try { await $("app").requestFullscreen(); } catch (_) { toast("Layar penuh tidak didukung browser ini"); return; }

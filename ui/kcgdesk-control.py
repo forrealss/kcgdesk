@@ -1,10 +1,10 @@
 #!/usr/bin/python3
-"""desk: panel kontrol di laptop.
+"""kcgdesk: panel kontrol di laptop.
 
-Hidupkan/matikan desk, atur agar menyala otomatis saat login, lihat alamat
-dan QR untuk HP, serta ganti password. desk sendiri berjalan sebagai service
-systemd user (desk.service); aplikasi ini hanya mengendalikannya, jadi
-menutup jendela tidak mematikan desk.
+Hidupkan/matikan kcgdesk, atur agar menyala otomatis saat login, lihat alamat
+dan QR untuk HP, serta ganti password. kcgdesk sendiri berjalan sebagai service
+systemd user (kcgdesk.service); aplikasi ini hanya mengendalikannya, jadi
+menutup jendela tidak mematikan kcgdesk.
 """
 
 import json
@@ -17,12 +17,12 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-APP_ID = "local.desk.Control"
-SERVICE = "desk.service"
+APP_ID = "local.kcgdesk.Control"
+SERVICE = "kcgdesk.service"
 HERE = os.path.dirname(os.path.realpath(__file__))
-DESK = os.path.join(os.path.dirname(HERE), "desk")  # binary agent di folder proyek
-RUNTIME = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "desk")
-ENV_FILE = os.path.join(GLib.get_user_config_dir(), "desk", "env")
+DESK = os.path.join(os.path.dirname(HERE), "kcgdesk")  # binary agent di folder proyek
+RUNTIME = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "kcgdesk")
+ENV_FILE = os.path.join(GLib.get_user_config_dir(), "kcgdesk", "env")
 
 CSS = """
 .qr-frame { background: white; border-radius: 12px; padding: 12px; }
@@ -41,7 +41,7 @@ def systemctl(*args):
 
 
 def read_status():
-    """Status yang ditulis agent desk (alamat, jumlah perangkat, mode password)."""
+    """Status yang ditulis agent kcgdesk (alamat, jumlah perangkat, mode password)."""
     try:
         with open(os.path.join(RUNTIME, "status.json"), encoding="utf-8") as f:
             return json.load(f)
@@ -59,7 +59,7 @@ def password_configured():
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="desk", default_width=440, default_height=740)
+        super().__init__(application=app, title="kcgdesk", default_width=440, default_height=740)
         self.busy = False     # sedang menyalakan/mematikan
         self.syncing = False  # sedang menyamakan saklar dengan status asli (bukan klik user)
         self.qr_key = None    # mtime qr.svg yang sedang tampil
@@ -69,9 +69,9 @@ class Window(Adw.ApplicationWindow):
         view.add_top_bar(Adw.HeaderBar())
         page = Adw.PreferencesPage()
 
-        # desk: hidup/mati dan otomatis saat login
+        # kcgdesk: hidup/mati dan otomatis saat login
         group = Adw.PreferencesGroup()
-        self.active_row = Adw.SwitchRow(title="desk aktif", subtitle="…")
+        self.active_row = Adw.SwitchRow(title="kcgdesk aktif", subtitle="…")
         self.auto_row = Adw.SwitchRow(title="Nyalakan otomatis",
                                       subtitle="Menyala sendiri setiap kali kamu login ke Ubuntu")
         group.add(self.active_row)
@@ -88,7 +88,7 @@ class Window(Adw.ApplicationWindow):
         self.url_row.add_suffix(self.copy_btn)
         self.access_group.add(self.url_row)
         self.qr = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN,
-                              alternative_text="QR alamat desk")
+                              alternative_text="QR alamat kcgdesk")
         self.qr.set_size_request(232, 232)
         self.qr_frame = Gtk.Box(halign=Gtk.Align.CENTER, margin_top=12)
         self.qr_frame.add_css_class("qr-frame")
@@ -103,7 +103,7 @@ class Window(Adw.ApplicationWindow):
         self.pass_btn.connect("clicked", self.on_password)
         self.pass_row.add_suffix(self.pass_btn)
         group.add(self.pass_row)
-        note = Gtk.Label(label="Menutup jendela ini tidak mematikan desk.", wrap=True, margin_top=18)
+        note = Gtk.Label(label="Menutup jendela ini tidak mematikan kcgdesk.", wrap=True, margin_top=18)
         note.add_css_class("footnote")
         group.add(note)
         page.add(group)
@@ -132,12 +132,17 @@ class Window(Adw.ApplicationWindow):
         if not self.busy:
             if state == "active":
                 n = st.get("viewers", 0) if st else 0
-                self.active_row.set_subtitle(
-                    f"Menyala · {n} perangkat terhubung" if n else "Menyala · belum ada perangkat terhubung")
+                sharing = st.get("sharing", False) if st else False
+                if n:
+                    self.active_row.set_subtitle(f"Menyala · {n} perangkat terhubung · layar sedang dibagikan")
+                elif sharing:
+                    self.active_row.set_subtitle("Menyala · berbagi layar berhenti sebentar lagi")
+                else:
+                    self.active_row.set_subtitle("Menyala · siap; layar dibagikan hanya saat ada yang tersambung")
             elif state == "activating":
                 self.active_row.set_subtitle("Menyalakan…")
             elif state == "failed":
-                self.active_row.set_subtitle("Gagal menyala. Cek log: journalctl --user -u desk")
+                self.active_row.set_subtitle("Gagal menyala. Cek log: journalctl --user -u kcgdesk")
             else:
                 self.active_row.set_subtitle("Mati")
 
@@ -146,19 +151,19 @@ class Window(Adw.ApplicationWindow):
             self.url_row.set_subtitle(st.get("url", ""))
             self.copy_btn.set_sensitive(True)
             self.access_group.set_description(
-                "Scan dari HP yang tersambung ke Tailscale. Alamat ini aman dibagikan karena desk meminta password."
+                "Scan dari HP yang tersambung ke Tailscale. Alamat ini aman dibagikan karena kcgdesk meminta password."
                 if has_pass else
                 "QR ini memuat token akses, jadi jangan dibagikan. Atur password agar QR aman dibagikan.")
             self.show_qr()
         else:
-            self.url_row.set_subtitle("Nyalakan desk untuk menampilkan alamat")
+            self.url_row.set_subtitle("Nyalakan kcgdesk untuk menampilkan alamat")
             self.copy_btn.set_sensitive(False)
             self.access_group.set_description(None)
             self.qr_frame.set_visible(False)
             self.qr_key = None
 
         self.pass_row.set_subtitle(
-            "Aktif · diminta setiap membuka desk di HP" if has_pass else "Belum diatur · akses memakai token di QR")
+            "Aktif · diminta setiap membuka kcgdesk di HP" if has_pass else "Belum diatur · akses memakai token di QR")
         self.pass_btn.set_label("Ganti…" if has_pass else "Atur…")
         return GLib.SOURCE_CONTINUE
 
@@ -212,14 +217,14 @@ class Window(Adw.ApplicationWindow):
         self.busy = True
         row.set_subtitle("Menyalakan…" if on else "Mematikan…")
         self.run(["systemctl", "--user", "start" if on else "stop", SERVICE], self.finish,
-                 "desk dinyalakan" if on else "desk dimatikan")
+                 "kcgdesk dinyalakan" if on else "kcgdesk dimatikan")
 
     def on_auto_toggled(self, row, _pspec):
         if self.syncing:
             return
         on = row.get_active()
         self.run(["systemctl", "--user", "enable" if on else "disable", SERVICE], self.finish,
-                 "desk akan menyala otomatis saat login" if on else "desk tidak lagi menyala otomatis")
+                 "kcgdesk akan menyala otomatis saat login" if on else "kcgdesk tidak lagi menyala otomatis")
 
     def on_copy(self, _btn):
         st = read_status()
@@ -229,8 +234,8 @@ class Window(Adw.ApplicationWindow):
 
     def on_password(self, _btn):
         dialog = Adw.AlertDialog(
-            heading="Password desk",
-            body="Diminta setiap kali membuka desk di HP. Minimal 8 karakter. "
+            heading="Password kcgdesk",
+            body="Diminta setiap kali membuka kcgdesk di HP. Minimal 8 karakter. "
                  "Password lama, termasuk yang tersimpan di HP, langsung tidak berlaku.")
         box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         box.add_css_class("boxed-list")
@@ -266,7 +271,7 @@ class Window(Adw.ApplicationWindow):
             elif systemctl("is-active") == "active":
                 # terapkan sekarang; HP yang sedang terhubung diminta password baru
                 self.run(["systemctl", "--user", "restart", SERVICE], self.finish,
-                         "Password disimpan; desk dinyalakan ulang")
+                         "Password disimpan; kcgdesk dinyalakan ulang")
             else:
                 self.finish(True, "Password disimpan")
 

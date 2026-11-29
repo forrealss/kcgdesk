@@ -1,10 +1,10 @@
 package main
 
-// desk — remote desktop sederhana untuk Ubuntu Wayland.
+// kcgdesk — remote desktop sederhana untuk Ubuntu Wayland.
 // Agent ini jalan di sesi GNOME yang sudah login, lalu menyajikan viewer
 // berbasis browser (WebRTC):
 //   - di jaringan lokal: http://<ip>:8090/#token=...
-//   - dari internet (opsional): lewat desk-relay di VPS, https://<domain>/#token=...
+//   - dari internet (opsional): lewat kcgdesk-relay di VPS, https://<domain>/#token=...
 
 import (
 	"context"
@@ -36,8 +36,8 @@ func main() {
 	fps := flag.Int("fps", 30, "batas frame per detik (layar 144 Hz tidak perlu dikirim 144 fps)")
 	reset := flag.Bool("reset", false, "lupakan izin tersimpan dan tampilkan dialog GNOME lagi")
 	relayURL := flag.String("relay", os.Getenv("DESK_RELAY_URL"),
-		"URL desk-relay di VPS, mis. wss://desk.domainmu.com/agent (kunci di env DESK_RELAY_KEY)")
-	setPass := flag.Bool("set-password", false, "atur password akses (disimpan sebagai hash di ~/.config/desk/env), lalu keluar")
+		"URL kcgdesk-relay di VPS, mis. wss://kcgdesk.domainmu.com/agent (kunci di env DESK_RELAY_KEY)")
+	setPass := flag.Bool("set-password", false, "atur password akses (disimpan sebagai hash di ~/.config/kcgdesk/env), lalu keluar")
 	flag.Parse()
 	log.SetFlags(log.Ltime)
 
@@ -46,7 +46,7 @@ func main() {
 		log.Fatal(err)
 	}
 	if *setPass {
-		if err := setPassword(filepath.Join(cfgDir, "desk", "env"), os.Stdin); err != nil {
+		if err := setPassword(filepath.Join(cfgDir, "kcgdesk", "env"), os.Stdin); err != nil {
 			fmt.Fprintln(os.Stderr, "Gagal:", err)
 			os.Exit(1)
 		}
@@ -85,12 +85,18 @@ func main() {
 		log.Fatal(err)
 	}
 
-	tokenFile := filepath.Join(cfgDir, "desk", "restore_token")
+	tokenFile := filepath.Join(cfgDir, "kcgdesk", "restore_token")
 	if *reset {
 		_ = os.Remove(tokenFile)
 	}
-	portal, err := OpenPortal(tokenFile)
+	portal, err := NewPortal(tokenFile)
 	if err != nil {
+		log.Fatalf("portal: %v", err)
+	}
+	// Pastikan izin berbagi layar tersimpan & berlaku sekarang, selagi ada
+	// orang di depan laptop. Setelah ini layar baru dibagikan saat ada yang
+	// tersambung.
+	if err := portal.Setup(); err != nil {
 		log.Fatalf("portal: %v", err)
 	}
 
@@ -98,7 +104,7 @@ func main() {
 		MimeType:    webrtc.MimeTypeH264,
 		ClockRate:   90000,
 		SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
-	}, "video", "desk")
+	}, "video", "kcgdesk")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -120,7 +126,8 @@ func main() {
 		se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled) // mDNS tidak lewat Tailscale
 	}
 	s := &server{auth: access, portal: portal, track: track, capt: capt,
-		api: webrtc.NewAPI(webrtc.WithSettingEngine(se)), peers: map[string]*webrtc.PeerConnection{}}
+		api: webrtc.NewAPI(webrtc.WithSettingEngine(se)), peers: map[string]*webrtc.PeerConnection{}, logouts: map[string]bool{},
+		share: &sharing{p: portal, grace: 10 * time.Second}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.HandleFunc("GET /config", s.config)
@@ -146,55 +153,47 @@ func main() {
 	}
 	eps := printURLs(ln.Addr().(*net.TCPAddr), linkSecret, relayViewerURL(*relayURL))
 
-	// File status + QR untuk aplikasi desk di laptop (ui/desk-control.py).
+	// File status + QR untuk aplikasi kcgdesk di laptop (ui/kcgdesk-control.py).
 	var status *statusFile
 	if len(eps) > 0 {
 		status = newStatusFile(eps[0].link, eps[0].label, access.passwordMode())
 	}
 	capt.onViewers = status.SetViewers
+	portal.OnSharing = status.SetSharing
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	code := 0
-	select {
-	case <-sig:
-		log.Println("berhenti")
-	case <-portal.Closed:
-		capt.Stop()
-		code = afterPortalClosed(portal, sig)
+loop:
+	for {
+		select {
+		case <-sig:
+			log.Println("berhenti")
+			break loop
+		case <-portal.Closed:
+			// GNOME menutup berbagi layar yang sedang aktif.
+			time.Sleep(500 * time.Millisecond) // beri waktu status kunci layar ter-update
+			if portal.ScreenLocked() {
+				// Layar dikunci: semua sesi remote ditutup GNOME. kcgdesk tetap
+				// jalan; viewer akan tersambung lagi setelah layar dibuka.
+				log.Println("layar terkunci: berbagi layar dihentikan GNOME; viewer diputus sampai layar dibuka")
+				s.closeAllViewers()
+				continue
+			}
+			// Tombol Stop di indikator: hormati orang di depan laptop. Keluar
+			// dengan kode 0 supaya systemd tidak menyalakan ulang.
+			log.Println("berbagi layar dihentikan dari GNOME; kcgdesk berhenti (tidak dinyalakan ulang)")
+			break loop
+		}
 	}
 	cancel()
+	s.closeAllViewers()
 	capt.Stop()
 	status.Remove()
 	portal.Close()
-	os.Exit(code)
+	os.Exit(0)
 }
 
-// afterPortalClosed menentukan kode keluar setelah GNOME menutup sesi:
-//   - layar dikunci  -> GNOME menutup semua sesi remote. Tunggu dibuka, lalu
-//     keluar 1 supaya systemd (Restart=on-failure) menyalakan ulang dan sesi
-//     pulih tanpa dialog lewat restore token.
-//   - user menekan Stop di indikator -> keluar 0, jangan dinyalakan ulang:
-//     orang di depan layar berhak menghentikan remote.
-func afterPortalClosed(p *Portal, sig <-chan os.Signal) int {
-	time.Sleep(500 * time.Millisecond) // beri waktu status kunci layar ter-update
-	if !p.ScreenLocked() {
-		log.Println("berbagi layar dihentikan dari GNOME; agent berhenti (tidak dinyalakan ulang)")
-		return 0
-	}
-	log.Println("layar terkunci, GNOME menutup sesi remote. Menunggu layar dibuka...")
-	for p.ScreenLocked() {
-		select {
-		case <-sig:
-			return 0
-		case <-time.After(2 * time.Second):
-		}
-	}
-	log.Println("layar sudah dibuka; keluar supaya systemd menyambung ulang")
-	return 1
-}
-
-// relayViewerURL: wss://desk.domainmu.com/agent -> https://desk.domainmu.com/
+// relayViewerURL: wss://kcgdesk.domainmu.com/agent -> https://kcgdesk.domainmu.com/
 func relayViewerURL(ws string) string {
 	u, err := url.Parse(ws)
 	if err != nil || ws == "" {
@@ -254,7 +253,7 @@ func printURLs(a *net.TCPAddr, secret, relayBase string) []endpoint {
 	}
 
 	fmt.Println()
-	fmt.Println("  desk siap. Buka salah satu alamat ini di browser:")
+	fmt.Println("  kcgdesk siap. Buka salah satu alamat ini di browser:")
 	for _, ep := range eps {
 		fmt.Printf("    %s   (%s)\n", ep.link, ep.label)
 	}

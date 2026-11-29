@@ -47,9 +47,7 @@ func (h *inputHandler) handle(data []byte) {
 	var err error
 	switch m.T {
 	case "m":
-		x := clamp01(m.X) * float64(h.p.Stream.Width-1)
-		y := clamp01(m.Y) * float64(h.p.Stream.Height-1)
-		err = h.p.PointerMotionAbs(x, y)
+		err = h.p.PointerMotion(clamp01(m.X), clamp01(m.Y))
 	case "b":
 		btn, ok := mouseButtons[m.B]
 		if !ok || h.buttons[btn] == m.D {

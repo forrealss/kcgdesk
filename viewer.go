@@ -1,7 +1,7 @@
 package main
 
 // Satu koneksi WebRTC per viewer. Dipakai jalur LAN (HTTP langsung ke agent)
-// maupun jalur relay (offer datang lewat WebSocket dari desk-relay di VPS).
+// maupun jalur relay (offer datang lewat WebSocket dari kcgdesk-relay di VPS).
 
 import (
 	"crypto/rand"
@@ -18,7 +18,7 @@ import (
 
 	"github.com/pion/webrtc/v4"
 
-	"desk/web"
+	"kcgdesk/web"
 )
 
 type server struct {
@@ -27,9 +27,21 @@ type server struct {
 	track  *webrtc.TrackLocalStaticRTP
 	capt   *Capturer
 	api    *webrtc.API
+	share  *sharing // sesi berbagi layar, dibuka hanya selama ada viewer
 
-	mu    sync.Mutex
-	peers map[string]*webrtc.PeerConnection // id viewer -> koneksi, untuk bye
+	mu      sync.Mutex
+	peers   map[string]*webrtc.PeerConnection // id viewer -> koneksi, untuk bye
+	logouts map[string]bool                   // viewer yang menekan Keluar
+}
+
+// closeAllViewers memutus semua viewer, mis. saat GNOME menutup berbagi layar
+// karena layar dikunci. Viewer akan mencoba menyambung lagi sendiri.
+func (s *server) closeAllViewers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, pc := range s.peers {
+		go pc.Close()
+	}
 }
 
 // statusError membawa kode HTTP yang cocok untuk kesalahan dari newViewer.
@@ -67,13 +79,32 @@ type viewer struct {
 // answer (kandidat ICE sudah lengkap, tanpa trickle) dan id viewer untuk bye.
 // ice berisi server STUN/TURN; kosong untuk jalur LAN.
 func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) (string, string, error) {
+	// Buka berbagi layar (kalau belum) sebelum menjawab, supaya kegagalan
+	// (layar terkunci, izin perlu disetujui ulang) langsung tampil di viewer.
+	if err := s.share.Acquire(); err != nil {
+		log.Printf("viewer %s: berbagi layar gagal: %v", who, err)
+		return "", "", statusError{http.StatusServiceUnavailable, err.Error()}
+	}
+	var releaseOnce sync.Once
+	release := func(now bool) {
+		releaseOnce.Do(func() {
+			if now {
+				s.share.ReleaseNow() // viewer menekan Keluar: berbagi layar langsung mati
+			} else {
+				s.share.Release()
+			}
+		})
+	}
+
 	pc, err := s.api.NewPeerConnection(webrtc.Configuration{ICEServers: ice})
 	if err != nil {
+		release(false)
 		return "", "", statusError{http.StatusInternalServerError, err.Error()}
 	}
 	sender, err := pc.AddTrack(s.track)
 	if err != nil {
 		_ = pc.Close()
+		release(false)
 		return "", "", statusError{http.StatusInternalServerError, err.Error()}
 	}
 	go func() { // RTCP (NACK, laporan) harus dibaca supaya interceptor jalan
@@ -91,7 +122,8 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 			return
 		}
 		dc.OnOpen(func() { // ukuran layar asli: dipakai viewer untuk skala scroll
-			_ = dc.SendText(fmt.Sprintf(`{"t":"size","w":%d,"h":%d}`, s.portal.Stream.Width, s.portal.Stream.Height))
+			st := s.portal.CurrentStream()
+			_ = dc.SendText(fmt.Sprintf(`{"t":"size","w":%d,"h":%d}`, st.Width, st.Height))
 		})
 		dc.OnMessage(func(m webrtc.DataChannelMessage) {
 			if name, ok := qualityRequest(m.Data); ok {
@@ -135,6 +167,11 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 				if v.started {
 					s.capt.Release()
 				}
+				s.mu.Lock()
+				logout := s.logouts[id]
+				delete(s.logouts, id)
+				s.mu.Unlock()
+				release(logout) // viewer terakhir pergi -> berbagi layar ditutup (langsung kalau Keluar)
 			}
 		}
 	})
@@ -167,9 +204,13 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 
 // closeViewer menutup koneksi viewer berdasarkan id (dari bye). id acak
 // 128-bit dan hanya diketahui viewer yang lolos token, jadi cukup sebagai bukti.
-func (s *server) closeViewer(id string) {
+// logout=true: viewer menekan Keluar, jadi berbagi layar ditutup tanpa jeda.
+func (s *server) closeViewer(id string, logout bool) {
 	s.mu.Lock()
 	pc := s.peers[id]
+	if pc != nil && logout {
+		s.logouts[id] = true
+	}
 	s.mu.Unlock()
 	if pc != nil {
 		go pc.Close()
@@ -220,9 +261,11 @@ func (s *server) offer(w http.ResponseWriter, r *http.Request) {
 	}{"answer", sdp, id})
 }
 
-// bye dipanggil viewer lewat navigator.sendBeacon saat tab ditutup/di-reload.
-// Tanpa ini agent baru tahu setelah timeout ICE.
+// bye dipanggil viewer lewat navigator.sendBeacon saat tab ditutup/di-reload,
+// atau saat tombol Keluar ditekan (logout=1). Tanpa ini agent baru tahu
+// setelah timeout ICE.
 func (s *server) bye(w http.ResponseWriter, r *http.Request) {
-	s.closeViewer(r.URL.Query().Get("id"))
+	q := r.URL.Query()
+	s.closeViewer(q.Get("id"), q.Get("logout") == "1")
 	w.WriteHeader(http.StatusNoContent)
 }

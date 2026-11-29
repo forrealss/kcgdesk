@@ -1,7 +1,7 @@
-// desk-relay: server perantara di VPS untuk desk (mirip server AnyDesk/RustDesk).
+// kcgdesk-relay: server perantara di VPS untuk kcgdesk (mirip server AnyDesk/RustDesk).
 //
 //   - menyajikan viewer di https://<domain>/
-//   - agent desk di laptop menyambung KELUAR ke wss://<domain>/agent, jadi
+//   - agent kcgdesk di laptop menyambung KELUAR ke wss://<domain>/agent, jadi
 //     laptop tidak perlu IP publik atau port forwarding
 //   - offer/answer WebRTC dari browser diteruskan lewat koneksi agent itu
 //   - TURN bawaan: kalau HP dan laptop tidak bisa terhubung langsung (CGNAT),
@@ -33,7 +33,7 @@ import (
 	"github.com/pion/turn/v4"
 	"golang.org/x/crypto/acme/autocert"
 
-	"desk/web"
+	"kcgdesk/web"
 )
 
 type iceServer struct {
@@ -80,11 +80,11 @@ func env(key, def string) string {
 }
 
 func main() {
-	domain := flag.String("domain", env("DESK_DOMAIN", ""), "domain relay, mis. desk.domainmu.com (wajib)")
+	domain := flag.String("domain", env("DESK_DOMAIN", ""), "domain relay, mis. kcgdesk.domainmu.com (wajib)")
 	tlsMode := flag.String("tls", env("DESK_TLS", "auto"),
 		"auto = HTTPS Let's Encrypt di :443 (+ :80); off = HTTP biasa di -listen, HTTPS diurus nginx/caddy")
 	listen := flag.String("listen", env("DESK_LISTEN", "127.0.0.1:8080"), "alamat HTTP untuk -tls off")
-	certDir := flag.String("cert-dir", env("DESK_CERT_DIR", "/var/lib/desk-relay/certs"), "cache sertifikat Let's Encrypt")
+	certDir := flag.String("cert-dir", env("DESK_CERT_DIR", "/var/lib/kcgdesk-relay/certs"), "cache sertifikat Let's Encrypt")
 	publicIP := flag.String("public-ip", env("DESK_PUBLIC_IP", ""), "IP publik VPS untuk TURN (default: hasil DNS -domain)")
 	turnPort := flag.Int("turn-port", 3478, "port TURN/STUN (UDP dan TCP)")
 	turnMin := flag.Int("turn-min", 49160, "awal rentang port UDP relay TURN")

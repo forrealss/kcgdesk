@@ -10,7 +10,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// Jalur yang dipakai aplikasi desk di laptop: password lewat stdin.
+// Jalur yang dipakai aplikasi kcgdesk di laptop: password lewat stdin.
 func TestSetPasswordFromStdin(t *testing.T) {
 	env := filepath.Join(t.TempDir(), "env")
 	if err := os.WriteFile(env, []byte("DESK_TOKEN=lama\nDESK_RELAY_URL=x\n"), 0o600); err != nil {

@@ -1,19 +1,19 @@
 [Unit]
-Description=desk-relay (perantara remote desktop desk)
+Description=kcgdesk-relay (perantara remote desktop kcgdesk)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/desk-relay
-EnvironmentFile=/etc/desk-relay.env
-Environment=DESK_CERT_DIR=/var/lib/desk-relay/certs
+ExecStart=/usr/local/bin/kcgdesk-relay
+EnvironmentFile=/etc/kcgdesk-relay.env
+Environment=DESK_CERT_DIR=/var/lib/kcgdesk-relay/certs
 Restart=on-failure
 RestartSec=3
 
 # Jalan sebagai user sementara tanpa hak root; hanya boleh membuka port < 1024
-# (80/443) dan menulis cache sertifikat di /var/lib/desk-relay.
+# (80/443) dan menulis cache sertifikat di /var/lib/kcgdesk-relay.
 DynamicUser=yes
-StateDirectory=desk-relay
+StateDirectory=kcgdesk-relay
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
