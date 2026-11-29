@@ -1,0 +1,26 @@
+[Unit]
+Description=desk-relay (perantara remote desktop desk)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/desk-relay
+EnvironmentFile=/etc/desk-relay.env
+Environment=DESK_CERT_DIR=/var/lib/desk-relay/certs
+Restart=on-failure
+RestartSec=3
+
+# Jalan sebagai user sementara tanpa hak root; hanya boleh membuka port < 1024
+# (80/443) dan menulis cache sertifikat di /var/lib/desk-relay.
+DynamicUser=yes
+StateDirectory=desk-relay
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target

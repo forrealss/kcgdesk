@@ -1,0 +1,30 @@
+# ---- Binary hasil build (buat ulang dengan `go build`) ----
+/desk
+/desk-relay
+/dist/
+*.test
+*.out
+
+# ---- Rahasia: JANGAN pernah di-commit ----
+# Env berisi DESK_AGENT_KEY / DESK_TOKEN (contoh *.env.example tetap ikut)
+*.env
+.env
+.env.*
+!*.env.example
+# Salinan file dari ~/.config/desk/ (env, izin portal)
+/env
+restore_token
+# Sertifikat & kunci TLS (cache Let's Encrypt kalau relay dijalankan lokal)
+certs/
+*.pem
+*.key
+*.crt
+
+# ---- File lokal / editor ----
+*.log
+*.swp
+*~
+.DS_Store
+.idea/
+.vscode/
+.claude/settings.local.json
