@@ -1,0 +1,115 @@
+package main
+
+// Bagian agent yang sama di Linux dan Windows: port HTTP viewer, WebRTC,
+// capture, dan (opsional) relay.
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/pion/ice/v4"
+	"github.com/pion/webrtc/v4"
+)
+
+// listenViewer membuka port viewer. "tailscale:8090" = hanya di alamat
+// Tailscale komputer ini (tsOnly=true).
+func listenViewer(addr string) (ln net.Listener, tsOnly bool, err error) {
+	listenAddr, tsOnly, err := resolveListenAddr(addr)
+	if err != nil {
+		return nil, tsOnly, err
+	}
+	ln, err = net.Listen("tcp", listenAddr)
+	return ln, tsOnly, err
+}
+
+type agentParams struct {
+	ln        net.Listener
+	tsOnly    bool
+	access    *auth
+	desk      desktop
+	starter   encoderStarter
+	bitrate   int // kbps
+	fps       int
+	relayURL  string
+	relayKey  string
+	onViewers func(n int)         // jumlah viewer berubah
+	onConnect func(remote string) // viewer baru tersambung (alamat IP-nya)
+}
+
+type viewerAgent struct {
+	srv     *server
+	capt    *Capturer
+	httpSrv *http.Server
+	cancel  context.CancelFunc
+	// Served menerima hasil server HTTP kalau berhenti sendiri (error).
+	Served chan error
+}
+
+func startViewerAgent(p agentParams) (*viewerAgent, error) {
+	track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{
+		MimeType:    webrtc.MimeTypeH264,
+		ClockRate:   90000,
+		SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+	}, "video", "kcgdesk")
+	if err != nil {
+		return nil, err
+	}
+	capt, err := NewCapturer(p.desk, track, p.starter, p.bitrate, p.fps)
+	if err != nil {
+		return nil, err
+	}
+	capt.onViewers = p.onViewers
+
+	s := &server{auth: p.access, desk: p.desk, track: track, capt: capt,
+		api: newWebRTCAPI(p.tsOnly), peers: map[string]*webrtc.PeerConnection{}, logouts: map[string]bool{},
+		share: &sharing{p: p.desk, grace: 10 * time.Second}, onConnect: p.onConnect}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", s.index)
+	mux.HandleFunc("GET /config", s.config)
+	mux.HandleFunc("POST /offer", s.offer)
+	mux.HandleFunc("POST /bye", s.bye)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	a := &viewerAgent{srv: s, capt: capt, cancel: cancel, Served: make(chan error, 1),
+		httpSrv: &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}}
+	go func() {
+		if err := a.httpSrv.Serve(p.ln); err != nil && err != http.ErrServerClosed {
+			a.Served <- err
+		}
+	}()
+	if p.relayURL != "" {
+		go s.runRelay(ctx, p.relayURL, p.relayKey)
+	}
+	return a, nil
+}
+
+// Close menghentikan agent: port ditutup, semua viewer diputus, berbagi
+// layar dimatikan, dan encoder berhenti.
+func (a *viewerAgent) Close() {
+	a.cancel()
+	_ = a.httpSrv.Close()
+	a.srv.closeAllViewers()
+	a.srv.share.Shutdown()
+	a.capt.Stop()
+}
+
+// DisconnectAll memutus semua viewer tanpa mematikan agent.
+func (a *viewerAgent) DisconnectAll() { a.srv.closeAllViewers() }
+
+// newWebRTCAPI: timeout ICE pendek, supaya viewer yang hilang tanpa pamit
+// (Wi-Fi putus, HP dikunci) cepat dibersihkan dan encoder tidak jalan sia-sia.
+func newWebRTCAPI(tsOnly bool) *webrtc.API {
+	se := webrtc.SettingEngine{}
+	se.SetICETimeouts(3*time.Second, 8*time.Second, time.Second)
+	if tsOnly {
+		// Video dan input juga hanya lewat Tailscale: tanpa ini WebRTC ikut
+		// menawarkan alamat Wi-Fi komputer (192.168.x.x) ke viewer.
+		se.SetInterfaceFilter(isTailscaleName)
+		se.SetIPFilter(func(ip net.IP) bool { return tailscaleNet.Contains(ip) })
+		se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+		se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled) // mDNS tidak lewat Tailscale
+	}
+	return webrtc.NewAPI(webrtc.WithSettingEngine(se))
+}

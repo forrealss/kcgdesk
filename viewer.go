@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"runtime"
 	"sync"
 	"time"
 
@@ -22,20 +23,21 @@ import (
 )
 
 type server struct {
-	auth   *auth
-	portal *Portal
-	track  *webrtc.TrackLocalStaticRTP
-	capt   *Capturer
-	api    *webrtc.API
-	share  *sharing // sesi berbagi layar, dibuka hanya selama ada viewer
+	auth      *auth
+	desk      desktop
+	track     *webrtc.TrackLocalStaticRTP
+	capt      *Capturer
+	api       *webrtc.API
+	share     *sharing            // sesi berbagi layar, dibuka hanya selama ada viewer
+	onConnect func(remote string) // viewer baru tersambung (untuk notifikasi di PC); boleh nil
 
 	mu      sync.Mutex
 	peers   map[string]*webrtc.PeerConnection // id viewer -> koneksi, untuk bye
 	logouts map[string]bool                   // viewer yang menekan Keluar
 }
 
-// closeAllViewers memutus semua viewer, mis. saat GNOME menutup berbagi layar
-// karena layar dikunci. Viewer akan mencoba menyambung lagi sendiri.
+// closeAllViewers memutus semua viewer, mis. saat layar dikunci. Viewer akan
+// mencoba menyambung lagi sendiri.
 func (s *server) closeAllViewers() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -116,14 +118,14 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 		}
 	}()
 
-	input := newInputHandler(s.portal)
+	input := newInputHandler(s.desk)
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
 		if dc.Label() != "input" {
 			return
 		}
-		dc.OnOpen(func() { // ukuran layar asli: dipakai viewer untuk skala scroll
-			st := s.portal.CurrentStream()
-			_ = dc.SendText(fmt.Sprintf(`{"t":"size","w":%d,"h":%d}`, st.Width, st.Height))
+		dc.OnOpen(func() { // ukuran layar asli (untuk skala scroll) dan OS (untuk teks & pintasan)
+			st := s.desk.CurrentStream()
+			_ = dc.SendText(fmt.Sprintf(`{"t":"size","w":%d,"h":%d,"os":%q}`, st.Width, st.Height, runtime.GOOS))
 		})
 		dc.OnMessage(func(m webrtc.DataChannelMessage) {
 			if name, ok := qualityRequest(m.Data); ok {
@@ -154,6 +156,13 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 			if !v.started && !v.done {
 				v.started = true
 				s.capt.Acquire()
+				if s.onConnect != nil {
+					host, _, err := net.SplitHostPort(who)
+					if err != nil {
+						host = who
+					}
+					go s.onConnect(host)
+				}
 			}
 		case webrtc.PeerConnectionStateFailed:
 			go pc.Close()

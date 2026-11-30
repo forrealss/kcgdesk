@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kcgdesk</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f3f3f3; --card: #ffffff; --line: #e5e5e5; --text: #1b1b1b; --muted: #5f5f5f;
+    --accent: #1f6fd1; --accent-text: #ffffff; --danger: #c42b1c; --ok: #0f7b0f; --warn: #9d5d00;
+    --input: #ffffff; --shadow: 0 1px 2px rgba(0,0,0,.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #202020; --card: #2b2b2b; --line: #3a3a3a; --text: #f3f3f3; --muted: #b3b3b3;
+      --accent: #4c9bff; --accent-text: #0b1b30; --danger: #ff6b5e; --ok: #6ccb5f; --warn: #fce100;
+      --input: #1f1f1f; --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 28px 16px 40px; }
+  header { display: flex; gap: 14px; align-items: center; margin-bottom: 20px; }
+  header svg { width: 52px; height: 52px; flex: none; }
+  h1 { font-size: 22px; margin: 0; font-weight: 600; }
+  header p { margin: 2px 0 0; color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    box-shadow: var(--shadow); margin-bottom: 14px; overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 14px 16px; min-height: 64px; }
+  .row + .row { border-top: 1px solid var(--line); }
+  .grow { flex: 1; min-width: 0; }
+  .title { font-weight: 600; }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+  .sub.ok { color: var(--ok); } .sub.warn { color: var(--warn); } .sub.bad { color: var(--danger); }
+  .mono { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; font-size: 13px; }
+  button { font: inherit; border-radius: 6px; padding: 6px 14px; border: 1px solid var(--line);
+    background: var(--input); color: var(--text); cursor: pointer; flex: none; }
+  button:hover { filter: brightness(.96); }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+  button.danger { background: var(--danger); color: #fff; border-color: transparent; }
+  button:disabled { opacity: .5; cursor: default; }
+  /* sakelar ala Windows 11 */
+  .switch { position: relative; width: 40px; height: 20px; flex: none; }
+  .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+  .switch span { position: absolute; inset: 0; border: 1px solid var(--muted); border-radius: 10px;
+    pointer-events: none; transition: background .15s; }
+  .switch span::after { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px;
+    border-radius: 50%; background: var(--muted); transition: transform .15s; }
+  .switch input:checked + span { background: var(--accent); border-color: var(--accent); }
+  .switch input:checked + span::after { transform: translateX(20px); background: var(--accent-text); }
+  .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .qr { display: flex; justify-content: center; padding: 4px 16px 8px; }
+  .qr img { width: 220px; height: 220px; image-rendering: pixelated; border-radius: 6px; background: #fff; }
+  .hint { color: var(--muted); font-size: 13px; margin: 0; padding: 0 16px 16px; text-align: center; }
+  form { padding: 0 16px 16px; display: grid; gap: 8px; }
+  input[type=password] { font: inherit; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--input); color: var(--text); width: 100%; }
+  .actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .err { color: var(--danger); font-size: 13px; min-height: 1em; }
+  footer { color: var(--muted); font-size: 12.5px; text-align: center; margin-top: 18px; }
+  footer a { color: inherit; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--muted); }
+  .dot.ok { background: var(--ok); } .dot.live { background: var(--danger); } .dot.warn { background: var(--warn); }
+  #gone { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 16px; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg viewBox="0 0 128 128" aria-hidden="true">
+      <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a90e2"/><stop offset="1" stop-color="#1f5fb3"/></linearGradient></defs>
+      <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)"/>
+      <rect x="25" y="32" width="78" height="52" rx="7" fill="none" stroke="#fff" stroke-width="7"/>
+      <path d="M64 84v13M50 99h28" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round"/>
+      <path d="M56 43v28l6.5-6.5 5.5 11.5 5-2.5-5.5-11.5h9.5z" fill="#fff" stroke="#1f5fb3" stroke-width="1.5" stroke-linejoin="round"/>
+    </svg>
+    <div>
+      <h1>kcgdesk</h1>
+      <p>Remote PC ini dari HP lewat browser.</p>
+    </div>
+  </header>
+
+  <section class="card">
+    <div class="row">
+      <div class="grow">
+        <div class="title">kcgdesk aktif</div>
+        <div class="sub" id="state">Memuat…</div>
+      </div>
+      <label class="switch" title="Nyalakan atau matikan kcgdesk"><input type="checkbox" id="active" aria-label="kcgdesk aktif"><span></span></label>
+    </div>
+    <div class="row" id="remoteRow" hidden>
+      <div class="grow">
+        <div class="title"><span class="dot live"></span>Sedang di-remote</div>
+        <div class="sub" id="remoteSub"></div>
+      </div>
+      <button type="button" class="danger" id="stop">Hentikan</button>
+    </div>
+    <div class="row">
+      <div class="grow">
+        <div class="title">Nyalakan otomatis saat login</div>
+        <div class="sub">kcgdesk menyala sendiri setiap kamu masuk ke Windows.</div>
+      </div>
+      <label class="switch"><input type="checkbox" id="autostart" aria-label="Nyalakan otomatis saat login"><span></span></label>
+    </div>
+  </section>
+
+  <section class="card" id="addrCard" hidden>
+    <div class="row">
+      <div class="grow">
+        <div class="title">Alamat untuk HP</div>
+        <div class="sub mono" id="url"></div>
+      </div>
+      <button type="button" id="copy">Salin</button>
+    </div>
+    <div class="qr"><img id="qr" alt="QR alamat kcgdesk"></div>
+    <p class="hint">Scan dengan HP yang sudah login Tailscale (akun yang sama dengan PC ini), lalu masukkan password kcgdesk.</p>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <div class="grow">
+        <div class="title">Password</div>
+        <div class="sub" id="pwState"></div>
+      </div>
+      <button type="button" id="pwBtn">Ubah</button>
+    </div>
+    <form id="pwForm" hidden autocomplete="off">
+      <input type="password" id="pw1" autocomplete="new-password" placeholder="Password baru (minimal 8 karakter)" aria-label="Password baru">
+      <input type="password" id="pw2" autocomplete="new-password" placeholder="Ulangi password" aria-label="Ulangi password">
+      <div class="err" id="pwErr" role="alert"></div>
+      <div class="actions">
+        <button type="button" id="pwCancel">Batal</button>
+        <button type="submit" class="primary" id="pwSave">Simpan</button>
+      </div>
+    </form>
+  </section>
+
+  <footer>
+    Menutup halaman ini tidak mematikan kcgdesk. Ikonnya ada di system tray (pojok kanan bawah layar).<br>
+    <a href="#" id="logs">Buka folder log</a> · <span id="ver"></span>
+  </footer>
+</main>
+<div id="gone" hidden>
+  <div><h1>kcgdesk</h1><p>Panel ini sudah tidak tersambung. Buka lagi dari ikon kcgdesk di system tray, lalu pilih <b>Buka pengaturan</b>.</p></div>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let st = null, busy = false, qrFor = "";
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Kcgdesk": "1" }, body: JSON.stringify(body) };
+  let res;
+  try { res = await fetch(path, opt); } catch (_) { $("gone").hidden = false; throw new Error("kcgdesk tidak berjalan"); }
+  if (res.status === 403) { $("gone").hidden = false; throw new Error("sesi panel berakhir"); }
+  if (!res.ok) throw new Error((await res.text()).trim() || res.statusText);
+  return res.status === 204 ? null : res.json();
+}
+
+function stateText(s) {
+  switch (s.state) {
+    case "off": return ["Mati. Nyalakan supaya PC ini bisa di-remote.", ""];
+    case "no-password": return ["Atur password dulu (di bawah), lalu kcgdesk menyala.", "warn"];
+    case "waiting-tailscale": return ["Menunggu Tailscale… Pastikan aplikasi Tailscale terpasang dan sudah login.", "warn"];
+    case "starting": return ["Menyalakan…", ""];
+    case "ready": return [s.viewers > 0 ? "Menyala · sedang di-remote" : "Menyala · siap. Layar baru dibagikan saat ada yang tersambung.", "ok"];
+    case "error": return ["Gagal: " + (s.message || "tidak diketahui") + ". Dicoba lagi otomatis.", "bad"];
+    default: return [s.state, ""];
+  }
+}
+
+function render(s) {
+  st = s;
+  const [text, cls] = stateText(s);
+  $("state").textContent = text;
+  $("state").className = "sub " + cls;
+  if (!busy) { $("active").checked = s.active; $("autostart").checked = s.autostart; }
+  $("remoteRow").hidden = !(s.viewers > 0);
+  $("remoteSub").textContent = s.viewers === 1 ? "1 perangkat tersambung. Hentikan = putuskan dan matikan kcgdesk." : s.viewers + " perangkat tersambung. Hentikan = putuskan dan matikan kcgdesk.";
+  $("addrCard").hidden = !s.url;
+  if (s.url) {
+    $("url").textContent = s.url;
+    if (qrFor !== s.url) { qrFor = s.url; $("qr").src = "api/qr.svg?u=" + encodeURIComponent(s.url); }
+  }
+  $("pwState").textContent = s.password ? "Sudah diatur. Diminta setiap HP masuk." : "Belum diatur — wajib sebelum kcgdesk bisa dipakai.";
+  $("pwState").className = "sub" + (s.password ? "" : " warn");
+  $("pwBtn").textContent = s.password ? "Ubah" : "Atur password";
+  $("ver").textContent = "versi " + s.version + (s.encoder ? " · encoder " + s.encoder : "");
+}
+
+async function refresh() {
+  try { render(await api("api/status")); } catch (_) {}
+}
+
+async function toggle(path, on) {
+  busy = true;
+  try { render(await api(path, { on })); } catch (e) { alert(e.message); }
+  busy = false;
+  refresh();
+}
+$("active").onchange = (e) => toggle("api/active", e.target.checked);
+$("autostart").onchange = (e) => toggle("api/autostart", e.target.checked);
+$("stop").onclick = async () => {
+  try { render(await api("api/stop", {})); } catch (e) { alert(e.message); }
+};
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(st.url); $("copy").textContent = "Tersalin"; }
+  catch (_) { getSelection().selectAllChildren($("url")); document.execCommand("copy"); $("copy").textContent = "Tersalin"; }
+  setTimeout(() => { $("copy").textContent = "Salin"; }, 1500);
+};
+$("logs").onclick = (e) => { e.preventDefault(); api("api/logs", {}).catch(() => {}); };
+
+function showForm(show) {
+  $("pwForm").hidden = !show;
+  $("pwBtn").hidden = show;
+  $("pwErr").textContent = "";
+  $("pw1").value = $("pw2").value = "";
+  if (show) $("pw1").focus();
+}
+$("pwBtn").onclick = () => showForm(true);
+$("pwCancel").onclick = () => showForm(false);
+$("pwForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const p1 = $("pw1").value, p2 = $("pw2").value;
+  if (p1.length < 8) { $("pwErr").textContent = "Password minimal 8 karakter."; return; }
+  if (p1 !== p2) { $("pwErr").textContent = "Kedua password tidak sama."; return; }
+  $("pwSave").disabled = true;
+  try {
+    render(await api("api/password", { password: p1 }));
+    showForm(false);
+    $("pwState").textContent = "Tersimpan. HP yang tersambung perlu masuk lagi dengan password baru.";
+  } catch (err) { $("pwErr").textContent = err.message; }
+  $("pwSave").disabled = false;
+};
+
+refresh();
+setInterval(() => { if (!document.hidden) refresh(); }, 1500);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+</script>
+</body>
+</html>

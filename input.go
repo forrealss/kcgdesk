@@ -1,8 +1,9 @@
 package main
 
-// Input dari browser (lewat data channel WebRTC) diteruskan ke portal
-// RemoteDesktop. Keyboard memakai KeyboardEvent.code (posisi fisik tombol),
-// diterjemahkan ke keycode evdev, jadi layout keyboard ditentukan di sisi Ubuntu.
+// Input dari browser (lewat data channel WebRTC) diteruskan ke desktop
+// (portal RemoteDesktop di Linux, SendInput di Windows). Keyboard memakai
+// KeyboardEvent.code (posisi fisik tombol), diterjemahkan ke keycode evdev,
+// jadi layout keyboard ditentukan di komputer yang di-remote.
 
 import (
 	"encoding/json"
@@ -23,17 +24,18 @@ type inputMsg struct {
 	DY float64 `json:"dy"`
 	F  bool    `json:"f"` // akhir gestur scroll
 	C  string  `json:"c"` // KeyboardEvent.code
+	R  bool    `json:"r"` // pengulangan tombol yang ditahan (hanya dikirim ke Windows)
 }
 
 type inputHandler struct {
-	p       *Portal
+	p       desktop
 	mu      sync.Mutex
 	keys    map[int32]bool
 	buttons map[int32]bool
 	warned  bool
 }
 
-func newInputHandler(p *Portal) *inputHandler {
+func newInputHandler(p desktop) *inputHandler {
 	return &inputHandler{p: p, keys: map[int32]bool{}, buttons: map[int32]bool{}}
 }
 
@@ -66,7 +68,7 @@ func (h *inputHandler) handle(data []byte) {
 		err = h.p.PointerAxis(clampAxis(m.DX), clampAxis(m.DY), m.F)
 	case "k":
 		code, ok := keyCodes[m.C]
-		if !ok || h.keys[code] == m.D {
+		if !ok || (h.keys[code] == m.D && !(m.D && m.R)) {
 			return
 		}
 		h.keys[code] = m.D
@@ -76,10 +78,7 @@ func (h *inputHandler) handle(data []byte) {
 			if i >= 64 || err != nil { // batasi panjang per pesan
 				break
 			}
-			ks := runeToKeysym(r)
-			if err = h.p.KeyboardKeysym(ks, true); err == nil {
-				err = h.p.KeyboardKeysym(ks, false)
-			}
+			err = h.p.TypeRune(r)
 		}
 	}
 	if err != nil && !h.warned {
@@ -104,21 +103,6 @@ func (h *inputHandler) releaseAll() {
 	}
 	h.keys = map[int32]bool{}
 	h.buttons = map[int32]bool{}
-}
-
-// runeToKeysym: Latin-1 langsung sama dengan keysym-nya; karakter Unicode
-// lain memakai bentuk 0x01000000 + codepoint (aturan keysym X11).
-func runeToKeysym(r rune) int32 {
-	switch {
-	case r == '\n' || r == '\r':
-		return 0xff0d // Return
-	case r == '\t':
-		return 0xff09 // Tab
-	case (r >= 0x20 && r <= 0x7e) || (r >= 0xa0 && r <= 0xff):
-		return int32(r)
-	default:
-		return 0x01000000 | int32(r)
-	}
 }
 
 func clamp01(v float64) float64 {

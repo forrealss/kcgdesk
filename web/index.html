@@ -130,7 +130,7 @@
       <button type="button" id="fs">Layar penuh</button>
       <button type="button" id="reconnect">Sambung ulang</button>
     </div>
-    <button type="button" id="logout" class="danger" title="Putuskan koneksi ke laptop">Keluar</button>
+    <button type="button" id="logout" class="danger" title="Putuskan koneksi">Keluar</button>
   </header>
   <main id="stage" tabindex="0">
     <video id="video" autoplay muted playsinline disablepictureinpicture></video>
@@ -182,7 +182,20 @@ let quality = pref.get("quality", "");     // "", hemat, seimbang, tajam
 let mode = pref.get("mode", "mouse");      // HP: mouse (touchpad) atau touch (sentuh langsung)
 let sens = Number(pref.get("sens", "1")) || 1;
 let showStats = pref.get("stats", "1") === "1";
-let remoteW = 0;                           // lebar layar Ubuntu (logis), dikirim agent
+let remoteW = 0;                           // lebar layar yang di-remote (piksel), dikirim agent
+// OS komputer yang di-remote (dikirim agent; diingat untuk kunjungan berikutnya).
+let remoteOS = pref.get("os", "linux");
+const isWin = () => remoteOS === "windows";
+const osName = () => (isWin() ? "Windows" : "Ubuntu");
+const deviceName = () => (isWin() ? "PC" : "laptop");
+const metaName = () => (isWin() ? "Win" : "Super");
+const startName = () => (isWin() ? "Menu Start" : "Activities");
+function applyOS() {
+  $("kbd").title = "Klik layar untuk mengirim keyboard ke " + osName();
+  ime.setAttribute("aria-label", "Ketik ke " + osName());
+  const meta = document.querySelector('[data-mod="MetaLeft"]');
+  if (meta) meta.textContent = metaName();
+}
 
 // ---------- status & overlay ----------
 function setStatus(text, state) { $("status").textContent = text; $("dot").dataset.state = state; }
@@ -201,7 +214,9 @@ function askPassword(reason) {
       <form><input type="password" autocomplete="current-password" placeholder="password kcgdesk" required>
       <button class="primary">Masuk</button></form>
       <label class="remember"><input type="checkbox"> Ingat di perangkat ini</label></div>`;
-  overlay.querySelector("p").textContent = reason || "Password yang diatur di laptop dengan kcgdesk -set-password.";
+  overlay.querySelector("p").textContent = reason || (isWin()
+    ? "Password yang diatur di panel kcgdesk pada PC Windows."
+    : "Password yang diatur di laptop lewat aplikasi kcgdesk (atau kcgdesk -set-password).");
   overlay.querySelector(".remember input").checked = pref.get("remember", "0") === "1";
   overlay.hidden = false;
   setStatus("Butuh password", "bad");
@@ -231,7 +246,7 @@ function teardown(logout = false) {
   stopStats();
   releaseAll();
   // sendBeacon tetap terkirim walau tab sedang ditutup; pc.close() saja tidak sampai ke agent.
-  // logout=1: berbagi layar di laptop langsung dimatikan, tanpa jeda.
+  // logout=1: berbagi layar di laptop/PC langsung dimatikan, tanpa jeda.
   if (viewerId) {
     try { navigator.sendBeacon("bye?id=" + encodeURIComponent(viewerId) + (logout ? "&logout=1" : "")); } catch (_) {}
   }
@@ -250,8 +265,9 @@ function logout() {
   teardown(true);
   if (pref.get("remember", "0") !== "1") secret = "";
   overlay.innerHTML = `<div class="card"><strong>Kamu sudah keluar</strong>
-      <p>Koneksi ke laptop sudah diputus.</p>
+      <p></p>
       <button type="button" class="primary">Masuk lagi</button></div>`;
+  overlay.querySelector("p").textContent = "Koneksi ke " + deviceName() + " sudah diputus.";
   overlay.querySelector("button").onclick = () => connect();
   overlay.hidden = false;
   setStatus("Keluar", "bad");
@@ -312,7 +328,10 @@ async function connect() {
   dc.onmessage = (e) => {
     let m;
     try { m = JSON.parse(e.data); } catch (_) { return; }
-    if (m.t === "size") remoteW = m.w || 0;
+    if (m.t === "size") {
+      remoteW = m.w || 0;
+      if (m.os && m.os !== remoteOS) { remoteOS = m.os; pref.set("os", m.os); applyOS(); if (sheetName) openSheet(sheetName); }
+    }
     if (m.t === "q") { quality = m.p; if (sheetName === "quality" || sheetName === "menu") openSheet(sheetName); }
   };
   conn.ontrack = (e) => {
@@ -458,12 +477,22 @@ function buildQuality(body) {
     ...QUALITIES.map(([id, name, desc]) => option(name, desc, quality === id, () => setQuality(id)))));
 }
 
-// Pintasan yang biasanya "dimakan" browser/OS lokal (mis. Super, Alt+Tab).
-const SHORTCUTS = [
+// Pintasan yang biasanya "dimakan" browser/OS lokal (mis. Super/Win, Alt+Tab).
+const SHORTCUTS_LINUX = [
   ["Activities", ["MetaLeft"], "Super"],
   ["Ganti jendela", ["AltLeft", "Tab"], "Alt+Tab"],
   ["Tutup jendela", ["AltLeft", "F4"], "Alt+F4"],
   ["Terminal", ["ControlLeft", "AltLeft", "KeyT"], "Ctrl+Alt+T"],
+];
+const SHORTCUTS_WINDOWS = [
+  ["Menu Start", ["MetaLeft"], "Win"],
+  ["Ganti jendela", ["AltLeft", "Tab"], "Alt+Tab"],
+  ["Tutup jendela", ["AltLeft", "F4"], "Alt+F4"],
+  ["Task Manager", ["ControlLeft", "ShiftLeft", "Escape"], "Ctrl+Shift+Esc"],
+  ["Tampilkan desktop", ["MetaLeft", "KeyD"], "Win+D"],
+  ["File Explorer", ["MetaLeft", "KeyE"], "Win+E"],
+];
+const SHORTCUTS_COMMON = [
   ["Salin", ["ControlLeft", "KeyC"], "Ctrl+C"],
   ["Tempel", ["ControlLeft", "KeyV"], "Ctrl+V"],
   ["Potong", ["ControlLeft", "KeyX"], "Ctrl+X"],
@@ -477,18 +506,19 @@ const SHORTCUTS = [
   ["Esc", ["Escape"], "Escape"],
 ];
 function buildShortcuts(body) {
-  body.append(el("div", { class: "grid" }, ...SHORTCUTS.map(([label, codes, hint]) =>
+  const list = (isWin() ? SHORTCUTS_WINDOWS : SHORTCUTS_LINUX).concat(SHORTCUTS_COMMON);
+  body.append(el("div", { class: "grid" }, ...list.map(([label, codes, hint]) =>
     option(label, hint, false, () => { sendCombo(codes); closeSheet(); toast(label + " (" + hint + ")"); }))));
 }
 
 function buildText(body) {
   const ta = el("textarea", { placeholder: "Tempel atau ketik teks di sini…", autocapitalize: "off", autocomplete: "off", spellcheck: "false" });
-  const go = el("button", { type: "button", class: "primary", text: "Kirim ke Ubuntu", onclick: () => {
+  const go = el("button", { type: "button", class: "primary", text: "Kirim ke " + osName(), onclick: () => {
     const n = sendText(ta.value);
     closeSheet();
     toast(n ? `Terkirim ${n} karakter` : "Teks kosong");
   } });
-  body.append(ta, el("p", { class: "note", text: "Teks diketik ke jendela yang sedang aktif di Ubuntu, seperti mengetik di keyboard." }), el("div", { class: "row" }, go));
+  body.append(ta, el("p", { class: "note", text: "Teks diketik ke jendela yang sedang aktif di " + osName() + ", seperti mengetik di keyboard." }), el("div", { class: "row" }, go));
   setTimeout(() => ta.focus(), 50);
 }
 
@@ -502,7 +532,7 @@ function statsToggle() {
 }
 function buildView(body) {
   body.append(el("div", { class: "opts" },
-    option("Pas layar", "Seluruh layar Ubuntu terlihat.", viewMode === "fit", () => { setViewMode("fit"); closeSheet(); }),
+    option("Pas layar", "Seluruh layar " + osName() + " terlihat.", viewMode === "fit", () => { setViewMode("fit"); closeSheet(); }),
     option("Ukuran asli (1:1)", "Lebih tajam; tampilan bergeser mengikuti mouse.", viewMode === "native", () => { setViewMode("native"); closeSheet(); })),
     el("h3", { text: "Lainnya" }), el("div", { class: "opts" }, statsToggle()));
 }
@@ -528,7 +558,7 @@ const GESTURES = {
     ["Tekan lama / ketuk 2 jari", "Klik kanan"],
     ["Geser 2 jari", "Scroll"],
     ["Cubit", "Zoom di kursor; kursor tetap di tengah, tampilan yang ikut bergeser"],
-    ["Ketuk 3 jari", "Activities"],
+    ["Ketuk 3 jari", "START"],
   ],
   touch: [
     ["Ketuk", "Klik kiri di titik itu"],
@@ -536,7 +566,7 @@ const GESTURES = {
     ["Geser 1 jari", "Seret (drag)"],
     ["Geser 2 jari", "Scroll"],
     ["Cubit lalu geser", "Zoom & geser tampilan"],
-    ["Ketuk 3 jari", "Activities"],
+    ["Ketuk 3 jari", "START"],
   ],
 };
 function buildHelp(body) {
@@ -544,7 +574,7 @@ function buildHelp(body) {
     option("Mode Mouse", "Seperti touchpad laptop; paling presisi.", mode === "mouse", () => { setMode("mouse"); openSheet("help"); }),
     option("Mode Sentuh", "Ketuk langsung di layar.", mode === "touch", () => { setMode("touch"); openSheet("help"); })));
   const table = el("table", { class: "gest" });
-  for (const [g, a] of GESTURES[mode]) table.append(el("tr", {}, el("td", { text: g }), el("td", { text: a })));
+  for (const [g, a] of GESTURES[mode]) table.append(el("tr", {}, el("td", { text: g }), el("td", { text: a === "START" ? startName() : a })));
   body.append(el("h3", { text: "Gestur" }), table);
   if (mode === "mouse") {
     const val = el("span", { text: sens.toFixed(1) + "×" });
@@ -552,7 +582,7 @@ function buildHelp(body) {
     range.oninput = () => { sens = Number(range.value); val.textContent = sens.toFixed(1) + "×"; pref.set("sens", String(sens)); };
     body.append(el("h3", {}, "Kecepatan kursor ", val), range);
   }
-  body.append(el("p", { class: "note", text: "Ctrl/Alt/Shift/Super di baris Tombol: ketuk sekali = berlaku untuk tombol atau klik berikutnya, ketuk lagi = terkunci, ketuk ketiga = mati." }));
+  body.append(el("p", { class: "note", text: "Ctrl/Alt/Shift/" + metaName() + " di baris Tombol: ketuk sekali = berlaku untuk tombol atau klik berikutnya, ketuk lagi = terkunci, ketuk ketiga = mati." }));
 }
 
 const SHEETS = {
@@ -769,7 +799,10 @@ stage.addEventListener("wheel", (e) => {
 
 stage.addEventListener("keydown", (e) => {
   e.preventDefault();
-  if (e.repeat || !e.code) return; // auto-repeat dibuat sendiri oleh GNOME
+  if (!e.code) return;
+  // Tombol ditahan: GNOME membuat auto-repeat sendiri, Windows tidak (untuk
+  // input buatan), jadi ke Windows pengulangan dari browser ikut dikirim.
+  if (e.repeat) { if (isWin() && pressedKeys.has(e.code)) send({ t: "k", c: e.code, d: true, r: true }); return; }
   pressedKeys.add(e.code);
   send({ t: "k", c: e.code, d: true });
 });
@@ -944,7 +977,7 @@ function endTouch(e) {
   if (g && g.kind === "one") { finishOne(e, now, cancel); g = { kind: "done" }; }
   else if (g && g.kind === "two") { finishTwo(now, cancel); g = { kind: "done" }; }
   else if (g && g.kind === "three") {
-    if (!g.moved && !cancel && now - g.t0 < 450) { sendCombo(["MetaLeft"]); toast("Activities"); }
+    if (!g.moved && !cancel && now - g.t0 < 450) { sendCombo(["MetaLeft"]); toast(startName()); }
     g = { kind: "done" };
   }
   if (touches.size === 0) g = null; // gestur baru dimulai setelah semua jari terangkat
@@ -1055,6 +1088,7 @@ window.addEventListener("pagehide", () => { clearTimeout(retryTimer); teardown()
 
 $("stats").hidden = !showStats;
 if (touchUI) { buildKeys(); renderMods(); renderMode(); }
+applyOS();
 connect();
 </script>
 </body>

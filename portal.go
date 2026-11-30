@@ -1,3 +1,5 @@
+//go:build linux
+
 package main
 
 // Sesi xdg-desktop-portal: RemoteDesktop (input) + ScreenCast (layar).
@@ -42,11 +44,6 @@ var (
 	errNoSession    = errors.New("berbagi layar sedang tidak aktif")
 	errTimeout      = errors.New("tidak ada jawaban")
 )
-
-type Stream struct {
-	NodeID        uint32
-	Width, Height int32 // ukuran logis stream, dipakai untuk koordinat pointer
-}
 
 type Portal struct {
 	conn      *dbus.Conn
@@ -444,6 +441,30 @@ func (p *Portal) KeyboardKeycode(code int32, pressed bool) error {
 // mencari tombol + Shift/AltGr yang cocok di layout Ubuntu.
 func (p *Portal) KeyboardKeysym(keysym int32, pressed bool) error {
 	return p.notify("NotifyKeyboardKeysym", noOpts, keysym, boolState(pressed))
+}
+
+// TypeRune mengetik satu karakter lewat keysym (tekan lalu lepas).
+func (p *Portal) TypeRune(r rune) error {
+	ks := runeToKeysym(r)
+	if err := p.KeyboardKeysym(ks, true); err != nil {
+		return err
+	}
+	return p.KeyboardKeysym(ks, false)
+}
+
+// runeToKeysym: Latin-1 langsung sama dengan keysym-nya; karakter Unicode
+// lain memakai bentuk 0x01000000 + codepoint (aturan keysym X11).
+func runeToKeysym(r rune) int32 {
+	switch {
+	case r == '\n' || r == '\r':
+		return 0xff0d // Return
+	case r == '\t':
+		return 0xff09 // Tab
+	case (r >= 0x20 && r <= 0x7e) || (r >= 0xa0 && r <= 0xff):
+		return int32(r)
+	default:
+		return 0x01000000 | int32(r)
+	}
 }
 
 // ScreenLocked: apakah layar GNOME sedang terkunci.

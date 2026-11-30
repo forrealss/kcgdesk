@@ -8,6 +8,7 @@ package main
 // Keluar, sesi langsung ditutup tanpa jeda.
 
 import (
+	"errors"
 	"sync"
 	"time"
 )
@@ -25,13 +26,19 @@ type sharing struct {
 	mu    sync.Mutex
 	n     int
 	timer *time.Timer
+	down  bool // agent berhenti: tolak peminjam baru
 }
+
+var errStopping = errors.New("kcgdesk sedang berhenti")
 
 // Acquire memastikan sesi berbagi layar terbuka (tanpa dialog, lewat restore
 // token) dan mencatat satu peminjam.
 func (sh *sharing) Acquire() error {
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
+	if sh.down {
+		return errStopping
+	}
 	if sh.timer != nil {
 		sh.timer.Stop()
 		sh.timer = nil
@@ -70,8 +77,22 @@ func (sh *sharing) release(now bool) {
 	sh.timer = time.AfterFunc(sh.grace, func() {
 		sh.mu.Lock()
 		defer sh.mu.Unlock()
-		if sh.n == 0 {
+		if sh.n == 0 && !sh.down {
 			sh.p.CloseSession()
 		}
 	})
+}
+
+// Shutdown dipanggil saat agent berhenti: berbagi layar langsung ditutup dan
+// peminjam baru ditolak. Release yang datang belakangan tidak berpengaruh.
+func (sh *sharing) Shutdown() {
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	sh.down = true
+	sh.n = 0
+	if sh.timer != nil {
+		sh.timer.Stop()
+		sh.timer = nil
+	}
+	sh.p.CloseSession()
 }

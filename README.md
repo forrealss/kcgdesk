@@ -1,6 +1,6 @@
 # kcgdesk
 
-Remote desktop sederhana untuk **Ubuntu GNOME di Wayland**. kcgdesk lewat jalur resmi (xdg-desktop-portal + PipeWire), jadi tidak diblokir dan tidak perlu mematikan Wayland. Viewer-nya cukup browser (WebRTC).
+Remote desktop sederhana untuk **Ubuntu GNOME di Wayland** dan **Windows 10/11**. Di Ubuntu, kcgdesk lewat jalur resmi (xdg-desktop-portal + PipeWire), jadi tidak diblokir dan tidak perlu mematikan Wayland. Di Windows, kcgdesk berupa aplikasi tray dengan installer `.exe` (lihat [Versi Windows](#versi-windows)). Viewer-nya cukup browser (WebRTC).
 
 ## Cara kerja
 
@@ -12,13 +12,25 @@ Ubuntu (agent "kcgdesk", jalan di sesi user yang sudah login)
      └─ NotifyPointer*/NotifyKeyboardKeycode ◄────────────── data channel WebRTC (input) ◄──┐
                                                                                             │
 Browser: http://<ip>:8090/#token=...  ── video H.264, mouse, scroll, keyboard ──────────────┘
+
+Windows (aplikasi tray "kcgdesk.exe", jalan sebagai pengguna yang login)
+  ffmpeg.exe: ddagrab (DXGI) ─► encoder GPU/CPU ─► RTP ─► UDP 127.0.0.1 ─► Go/Pion ─► WebRTC
+  SendInput (mouse, keyboard, teks Unicode) ◄─────────────────────────── data channel WebRTC
 ```
 
 | File | Isi |
 |---|---|
-| `portal.go` | Sesi portal (D-Bus): CreateSession → SelectDevices → SelectSources → Start, restore token, injeksi input |
-| `capture.go` | Menjalankan pipeline GStreamer selama ada viewer dan meneruskan paket RTP ke WebRTC |
-| `input.go` | Menerjemahkan pesan input dari browser ke keycode/keysym evdev |
+| `desktop.go` | Antarmuka layar + input yang diisi per OS (portal di Linux, SendInput di Windows) |
+| `portal.go` | Linux: sesi portal (D-Bus): CreateSession → SelectDevices → SelectSources → Start, restore token, injeksi input |
+| `capture.go` | Menjalankan proses encoder selama ada viewer dan meneruskan paket RTP ke WebRTC (nomor urut disambung antar-proses) |
+| `capture_linux.go` | Linux: pipeline GStreamer (PipeWire → VA-API/openh264 → RTP lewat pipe) |
+| `ffmpeg.go` | Windows: perintah FFmpeg (ddagrab/gdigrab, pilihan encoder, uji encoder), RTP lewat UDP lokal |
+| `input.go` | Menerjemahkan pesan input dari browser ke keycode evdev / teks |
+| `agent.go` | Port viewer, WebRTC (hanya Tailscale), dan capture; dipakai kedua OS |
+| `main_linux.go`, `main_windows.go` | Alur program per OS: layanan systemd di Linux, aplikasi tray di Windows |
+| `control.go`, `web/control.html` | Windows: panel pengaturan lokal (127.0.0.1) yang dibuka dari ikon tray |
+| `*_windows.go`, `wintypes.go` | Windows: SendInput, deteksi layar terkunci, ikon tray, autostart, job object FFmpeg |
+| `windows/` | Installer NSIS, skrip build, ikon (`windows/icons/gen.go`) |
 | `viewer.go` | Satu koneksi WebRTC per viewer; HTTP `/config`, `/offer`, `/bye` untuk jalur LAN |
 | `quality.go` | Preset kualitas (hemat/seimbang/tajam) yang dipilih dari viewer |
 | `auth.go` | Token atau password (bcrypt), pembatas tebakan, `-set-password` |
@@ -26,7 +38,7 @@ Browser: http://<ip>:8090/#token=...  ── video H.264, mouse, scroll, keyboar
 | `sharing.go` | Berbagi layar on-demand: sesi portal dibuka saat ada viewer, ditutup setelah viewer terakhir pergi |
 | `ui/` | Aplikasi kcgdesk di laptop (hidup/mati, otomatis saat login, QR, password) + installer menu |
 | `relay_client.go` | Mode internet: koneksi WebSocket keluar ke kcgdesk-relay di VPS |
-| `main.go`, `qr.go` | Flag, alamat + QR code untuk HP, perilaku saat sesi ditutup GNOME |
+| `main.go`, `qr.go` | Flag, alamat + QR code untuk HP, deteksi alamat Tailscale |
 | `web/` | Viewer di browser (dipakai agent dan relay) |
 | `relay/` | **kcgdesk-relay**, server di VPS: HTTPS, signaling, TURN |
 | `deploy/` | Unit systemd, contoh env, dan konfigurasi nginx untuk VPS |
@@ -183,6 +195,57 @@ Perilaku saat GNOME menutup sesi yang sedang berjalan:
 - **Layar terkunci**: GNOME menutup semua sesi remote, dan viewer terputus. kcgdesk tetap jalan. Selama layar terkunci, viewer menampilkan "layar laptop sedang terkunci" dan mencoba lagi sendiri sampai layar dibuka.
 - **Izin tidak berlaku lagi** (jarang): sambungan dari HP ditolak dengan pesan untuk menyetujui ulang izin di laptop. Matikan lalu nyalakan kcgdesk di laptop, dan dialog izin akan muncul.
 
+## Versi Windows
+
+kcgdesk untuk Windows 10/11 (64-bit) berupa **aplikasi di system tray** dengan installer `kcgdesk-setup-<versi>.exe`. Viewer-nya sama persis: browser di HP lewat Tailscale, wajib password.
+
+### Pasang
+
+1. Jalankan `kcgdesk-setup-0.1.0.exe` di PC Windows. Installer belum bertanda tangan digital, jadi Windows SmartScreen bisa menampilkan *"Windows protected your PC"*: klik **More info** → **Run anyway**. Installer meminta izin admin untuk memasang ke `C:\Program Files\kcgdesk` dan membuat aturan firewall.
+2. Pasang [Tailscale](https://tailscale.com/download) di PC itu dan login dengan **akun yang sama** dengan HP.
+3. Di halaman terakhir installer, biarkan **Jalankan kcgdesk sekarang** tercentang. Panel pengaturan terbuka di browser: **atur password** (minimal 8 karakter).
+4. Scan QR di panel dengan HP, lalu masukkan password.
+
+### Pemakaian
+
+- **Ikon tray** (pojok kanan bawah): klik kiri = buka pengaturan. Klik kanan = menu **Aktif**, **Nyalakan otomatis saat login**, **Hentikan remote sekarang** (muncul saat ada yang tersambung), dan **Keluar**.
+- **Panel pengaturan** (`http://127.0.0.1:<port acak>/`, hanya dari PC itu, butuh kunci acak dari ikon tray): nyala/mati, nyala otomatis, alamat + QR untuk HP, ubah password. Tidak ada fitur lupa password; password hanya bisa diatur di PC itu.
+- Setiap ada yang tersambung, Windows menampilkan **notifikasi** berisi alamat Tailscale HP-nya, dan ikon tray diberi **titik merah** selama di-remote. **Hentikan remote sekarang** memutus semua koneksi dan mematikan kcgdesk (seperti tombol Stop di indikator GNOME).
+- Layar baru dibagikan saat ada yang tersambung. Kalau PC dikunci, semua koneksi diputus; HP tersambung lagi sendiri setelah PC dibuka.
+- Saat pertama dipakai, kcgdesk mengatur dirinya **menyala otomatis saat login** (bisa dimatikan di panel). Port viewer hanya dibuka di alamat Tailscale (`-addr tailscale:8090` adalah bawaan di Windows).
+
+### Encoder
+
+`ffmpeg.exe` (dibawa installer) menangkap layar utama dengan `ddagrab` (Desktop Duplication). Saat kcgdesk menyala, encoder H.264 diuji berurutan dan yang pertama berhasil dipakai: NVIDIA NVENC → Intel Quick Sync → AMD AMF → Media Foundation (GPU) → x264 (CPU) → Media Foundation (CPU). Kalau satu encoder gagal dua kali saat dipakai, kcgdesk pindah ke encoder berikutnya; kalau `ddagrab` tidak jalan (mis. VM tanpa GPU), pindah ke `gdigrab`. Encoder yang dipakai tertulis di bagian bawah panel. Memaksa satu encoder: jalankan `kcgdesk.exe -encoder x264` (pilihan: `nvenc`, `qsv`, `amf`, `mf`, `x264`, `mf-sw`).
+
+### File
+
+| Lokasi | Isi |
+|---|---|
+| `C:\Program Files\kcgdesk\` | `kcgdesk.exe`, `ffmpeg\ffmpeg.exe`, ikon, `uninstall.exe` |
+| `%AppData%\kcgdesk\env` | Hash password (format sama dengan Linux) |
+| `%LocalAppData%\kcgdesk\kcgdesk.log` | Log, buka dari panel → **Buka folder log** |
+
+Uninstall lewat **Settings → Apps → kcgdesk**. Aturan firewall dan nyala otomatis ikut dihapus; hash password di `%AppData%\kcgdesk` dibiarkan supaya pasang ulang tidak perlu mengatur lagi.
+
+### Build installer (dari Linux)
+
+```bash
+sudo apt install nsis
+VERSION=0.1.0 windows/build.sh
+```
+
+Hasilnya `dist/kcgdesk-setup-0.1.0.exe`. Skrip mengunduh FFmpeg 9.1 build *essentials* gyan.dev (versi dan SHA-256 dikunci, disimpan di `~/.cache/kcgdesk-build`), cross-compile `kcgdesk.exe` (`GOOS=windows`, tanpa cgo), lalu membungkus semuanya dengan NSIS. Ikon dibuat ulang dengan `go run windows/icons/gen.go`.
+
+### Batasan versi Windows
+
+kcgdesk berjalan sebagai program biasa milik pengguna yang login, bukan layanan sistem seperti AnyDesk. Akibatnya:
+
+- Layar kunci, layar login, dan jendela izin admin (UAC) tidak bisa ditangkap atau diklik dari HP.
+- Jendela program yang jalan sebagai administrator (mis. Task Manager) terlihat, tapi tidak bisa diklik atau diketik.
+- Hanya layar utama yang dibagikan.
+- Exe dan installer belum bertanda tangan digital, jadi SmartScreen/antivirus bisa memberi peringatan.
+
 ## Akses dari luar rumah: Tailscale (cara yang dipakai)
 
 Tailscale menghubungkan laptop dan HP dalam satu jaringan pribadi terenkripsi (WireGuard). Port kcgdesk tidak pernah terbuka ke internet, tidak perlu port forwarding, dan tetap jalan di balik CGNAT. Gratis untuk pemakaian pribadi.
@@ -287,7 +350,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dis
 
 ## Batasan saat ini
 
-- Hanya jalan di sesi yang sudah login **dan tidak terkunci**. Layar login GDM dan lock screen tidak terjangkau portal. Ini pembatasan GNOME/Wayland, bukan bug.
+- Hanya jalan di sesi yang sudah login **dan tidak terkunci**. Di Ubuntu, layar login GDM dan lock screen tidak terjangkau portal (pembatasan GNOME/Wayland, bukan bug). Batasan versi Windows ada di [bagiannya sendiri](#batasan-versi-windows).
 - Satu monitor (stream pertama), tanpa audio, clipboard, dan transfer file.
 - kcgdesk-relay melayani satu komputer. TURN lewat TCP/TLS 443 hanya tersedia dengan TURN Cloudflare.
 - Shortcut browser seperti Ctrl+W tidak bisa ditangkap, kecuali di layar penuh dengan Keyboard Lock (Chrome, di localhost/HTTPS).

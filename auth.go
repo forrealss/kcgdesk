@@ -110,10 +110,10 @@ func (a *auth) blocked(ip string) time.Duration {
 	return 0
 }
 
-// setPassword menyimpan hash bcrypt password baru ke file env service dan
-// membuang token lama. Di terminal: password diminta dua kali tanpa
-// ditampilkan. Tanpa terminal (dipanggil aplikasi kcgdesk di laptop): password
-// dibaca dari satu baris stdin, jadi tidak pernah muncul di daftar proses.
+// setPassword meminta password baru lalu menyimpannya (lihat savePassword).
+// Di terminal: password diminta dua kali tanpa ditampilkan. Tanpa terminal
+// (dipanggil aplikasi kcgdesk di laptop): password dibaca dari satu baris
+// stdin, jadi tidak pernah muncul di daftar proses.
 func setPassword(envPath string, stdin io.Reader) error {
 	fd := int(os.Stdin.Fd())
 	var p1 []byte
@@ -142,11 +142,24 @@ func setPassword(envPath string, stdin io.Reader) error {
 			return err
 		}
 		p1 = []byte(strings.TrimRight(line, "\r\n"))
-		if len(p1) < 8 {
-			return errors.New("password minimal 8 karakter")
-		}
 	}
-	h, err := bcrypt.GenerateFromPassword(p1, 12)
+	if err := savePassword(envPath, p1); err != nil {
+		return err
+	}
+	fmt.Printf("Password tersimpan (sebagai hash) di %s.\n", envPath)
+	return nil
+}
+
+// savePassword menyimpan hash bcrypt password ke file env kcgdesk dan
+// membuang token lama. Dipakai -set-password (Linux) dan panel kontrol (Windows).
+func savePassword(envPath string, pw []byte) error {
+	if len(pw) < 8 {
+		return errors.New("password minimal 8 karakter")
+	}
+	if len(pw) > 72 {
+		return errors.New("password maksimal 72 karakter")
+	}
+	h, err := bcrypt.GenerateFromPassword(pw, 12)
 	if err != nil {
 		return err
 	}
@@ -155,6 +168,7 @@ func setPassword(envPath string, stdin io.Reader) error {
 	var keep []string
 	if old, err := os.ReadFile(envPath); err == nil {
 		for _, line := range strings.Split(strings.TrimRight(string(old), "\n"), "\n") {
+			line = strings.TrimRight(line, "\r")
 			if line == "" || strings.HasPrefix(line, "DESK_PASSWORD_HASH=") || strings.HasPrefix(line, "DESK_TOKEN=") {
 				continue
 			}
@@ -165,14 +179,25 @@ func setPassword(envPath string, stdin io.Reader) error {
 	if err := os.MkdirAll(filepath.Dir(envPath), 0o700); err != nil {
 		return err
 	}
-	tmp := envPath + ".tmp"
-	if err := os.WriteFile(tmp, []byte(strings.Join(keep, "\n")+"\n"), 0o600); err != nil {
-		return err
+	return writeAtomic(envPath, []byte(strings.Join(keep, "\n")+"\n"))
+}
+
+// readEnvFile membaca file env kcgdesk (baris KEY=VALUE). Di Linux file ini
+// dibaca systemd (EnvironmentFile); di Windows dibaca kcgdesk sendiri.
+func readEnvFile(path string) map[string]string {
+	env := map[string]string{}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return env
 	}
-	if err := os.Rename(tmp, envPath); err != nil {
-		return err
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if k, v, ok := strings.Cut(line, "="); ok {
+			env[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		}
 	}
-	fmt.Printf("Password tersimpan (sebagai hash) di %s.\n", envPath)
-	fmt.Println("Terapkan dengan: systemctl --user restart kcgdesk")
-	return nil
+	return env
 }
