@@ -1,0 +1,7 @@
+kcgdesk
+Sumber: https://github.com/rescom-software/kcgdesk
+
+Binary /usr/bin/kcgdesk ikut memuat pustaka Go pihak ketiga yang tercantum di
+go.mod pada kode sumbernya (antara lain Pion WebRTC, godbus, coder/websocket,
+golang.org/x, dan rsc.io/qr). Masing-masing tetap berlaku dengan lisensinya
+sendiri (MIT, BSD, atau ISC); teks lisensinya ada di repositori pustaka itu.

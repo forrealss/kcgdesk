@@ -9,6 +9,7 @@ menutup jendela tidak mematikan kcgdesk.
 
 import json
 import os
+import shutil
 import subprocess
 
 import gi
@@ -20,7 +21,17 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 APP_ID = "local.kcgdesk.Control"
 SERVICE = "kcgdesk.service"
 HERE = os.path.dirname(os.path.realpath(__file__))
-DESK = os.path.join(os.path.dirname(HERE), "kcgdesk")  # binary agent di folder proyek
+
+
+def find_agent():
+    """Binary agent: di folder proyek (dipasang dari source) atau /usr/bin (paket .deb)."""
+    in_project = os.path.join(os.path.dirname(HERE), "kcgdesk")
+    if os.path.isfile(in_project) and os.access(in_project, os.X_OK):
+        return in_project
+    return shutil.which("kcgdesk") or "/usr/bin/kcgdesk"
+
+
+DESK = find_agent()
 RUNTIME = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "kcgdesk")
 ENV_FILE = os.path.join(GLib.get_user_config_dir(), "kcgdesk", "env")
 
@@ -130,7 +141,12 @@ class Window(Adw.ApplicationWindow):
         self.syncing = False
 
         if not self.busy:
-            if state == "active":
+            if state == "active" and not st:
+                # Belum siap: menunggu Tailscale, atau dialog izin GNOME (saat pertama kali).
+                self.active_row.set_subtitle(
+                    "Menyalakan… Kalau muncul dialog izin GNOME, aktifkan “Allow Remote Interaction” "
+                    "lalu klik Share. Pastikan Tailscale sudah tersambung.")
+            elif state == "active":
                 n = st.get("viewers", 0) if st else 0
                 sharing = st.get("sharing", False) if st else False
                 if n:
@@ -156,7 +172,8 @@ class Window(Adw.ApplicationWindow):
                 "QR ini memuat token akses, jadi jangan dibagikan. Atur password agar QR aman dibagikan.")
             self.show_qr()
         else:
-            self.url_row.set_subtitle("Nyalakan kcgdesk untuk menampilkan alamat")
+            self.url_row.set_subtitle("Menunggu kcgdesk siap…" if state == "active"
+                                      else "Nyalakan kcgdesk untuk menampilkan alamat")
             self.copy_btn.set_sensitive(False)
             self.access_group.set_description(None)
             self.qr_frame.set_visible(False)

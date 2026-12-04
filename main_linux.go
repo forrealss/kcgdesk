@@ -20,8 +20,8 @@ import (
 
 const (
 	defaultAddr    = ":8090"
-	defaultEncoder = "va"
-	encoderHelp    = "encoder H.264: va (GPU) atau openh264 (CPU)"
+	defaultEncoder = "auto"
+	encoderHelp    = "encoder H.264: auto (VA-API kalau GPU bisa, selain itu openh264), va (GPU), atau openh264 (CPU)"
 )
 
 func run(o options) {

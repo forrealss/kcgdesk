@@ -2,8 +2,8 @@
 Type=Application
 Name=kcgdesk
 Comment=Hidupkan/matikan remote desktop kcgdesk dan lihat QR untuk HP
-Exec=/usr/bin/python3 @DIR@/kcgdesk-control.py
-Icon=@DIR@/kcgdesk.svg
+Exec=@EXEC@
+Icon=@ICON@
 Terminal=false
 Categories=Network;RemoteAccess;
 Keywords=remote;desktop;tailscale;hp;

@@ -1,0 +1,19 @@
+# Layanan systemd --user dari paket .deb (dipasang di /usr/lib/systemd/user).
+# Dinyalakan per pengguna lewat aplikasi kcgdesk, atau:
+#   systemctl --user enable --now kcgdesk
+[Unit]
+Description=kcgdesk remote desktop agent
+Documentation=https://github.com/rescom-software/kcgdesk
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+# -addr tailscale:8090 = hanya bisa diakses lewat Tailscale (bukan dari Wi-Fi)
+ExecStart=/usr/bin/kcgdesk -addr tailscale:8090
+# Hash password, diatur lewat aplikasi kcgdesk atau: kcgdesk -set-password
+EnvironmentFile=-%h/.config/kcgdesk/env
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

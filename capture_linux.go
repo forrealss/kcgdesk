@@ -7,8 +7,10 @@ package main
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"strings"
@@ -20,11 +22,32 @@ type gstStarter struct {
 	encoder string // va (GPU) atau openh264 (CPU)
 }
 
+// newGstStarter: encoder "auto" memilih VA-API kalau GPU-nya bisa
+// meng-encode H.264, selain itu openh264 (CPU).
 func newGstStarter(p *Portal, encoder string) (*gstStarter, error) {
+	if encoder == "auto" {
+		var err error
+		if encoder, err = pickGstEncoder(); err != nil {
+			return nil, err
+		}
+		log.Printf("capture: encoder %s (dipilih otomatis)", encoder)
+	}
 	if _, err := gstPipeline(encoder, 0, encodeParams{Kbps: 1000, FPS: 30}); err != nil {
 		return nil, err
 	}
 	return &gstStarter{portal: p, encoder: encoder}, nil
+}
+
+// pickGstEncoder: plugin va GStreamer hanya mendaftarkan vah264enc kalau
+// GPU dan drivernya memang bisa meng-encode H.264 (mis. tidak ada di laptop
+// yang hanya memakai driver NVIDIA), jadi cukup dicek keberadaannya.
+func pickGstEncoder() (string, error) {
+	for _, c := range []struct{ name, element string }{{"va", "vah264enc"}, {"openh264", "openh264enc"}} {
+		if exec.Command("gst-inspect-1.0", "--exists", c.element).Run() == nil {
+			return c.name, nil
+		}
+	}
+	return "", errors.New("encoder H.264 GStreamer tidak ditemukan (vah264enc atau openh264enc); pasang gstreamer1.0-plugins-bad")
 }
 
 func gstPipeline(encoder string, node uint32, p encodeParams) (string, error) {

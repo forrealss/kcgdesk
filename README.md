@@ -2,6 +2,17 @@
 
 Remote desktop sederhana untuk **Ubuntu GNOME di Wayland** dan **Windows 10/11**. Di Ubuntu, kcgdesk lewat jalur resmi (xdg-desktop-portal + PipeWire), jadi tidak diblokir dan tidak perlu mematikan Wayland. Di Windows, kcgdesk berupa aplikasi tray dengan installer `.exe` (lihat [Versi Windows](#versi-windows)). Viewer-nya cukup browser (WebRTC).
 
+## Download
+
+Unduh versi terbaru di halaman [Releases](https://github.com/rescom-software/kcgdesk/releases/latest):
+
+| Untuk | File | Cara pasang |
+|---|---|---|
+| Ubuntu (GNOME, Wayland), 64-bit | `kcgdesk_<versi>_amd64.deb` | [Pasang di Ubuntu](#pasang-di-ubuntu-paket-deb) |
+| Windows 10/11, 64-bit | `kcgdesk-setup-<versi>.exe` | [Versi Windows](#versi-windows) |
+
+Di kedua sistem, pasang juga [Tailscale](https://tailscale.com/download) dan login dengan akun yang sama dengan HP. Kalau repositori ini privat, halaman Releases hanya bisa dibuka akun GitHub yang punya akses ke repositori.
+
 ## Cara kerja
 
 ```
@@ -37,17 +48,76 @@ Windows (aplikasi tray "kcgdesk.exe", jalan sebagai pengguna yang login)
 | `status.go` | File status + QR (SVG) untuk aplikasi kcgdesk di laptop |
 | `sharing.go` | Berbagi layar on-demand: sesi portal dibuka saat ada viewer, ditutup setelah viewer terakhir pergi |
 | `ui/` | Aplikasi kcgdesk di laptop (hidup/mati, otomatis saat login, QR, password) + installer menu |
+| `linux/` | Paket .deb Ubuntu: layanan systemd untuk lokasi sistem dan skrip build |
 | `relay_client.go` | Mode internet: koneksi WebSocket keluar ke kcgdesk-relay di VPS |
 | `main.go`, `qr.go` | Flag, alamat + QR code untuk HP, deteksi alamat Tailscale |
 | `web/` | Viewer di browser (dipakai agent dan relay) |
 | `relay/` | **kcgdesk-relay**, server di VPS: HTTPS, signaling, TURN |
 | `deploy/` | Unit systemd, contoh env, dan konfigurasi nginx untuk VPS |
 
+## Pasang di Ubuntu (paket .deb)
+
+1. Pasang paketnya. Dependensinya (GStreamer, portal GNOME, GTK4/libadwaita) ikut terpasang:
+
+   ```bash
+   sudo apt install ./kcgdesk_0.1.0_amd64.deb
+   ```
+
+2. Pasang [Tailscale](https://tailscale.com/download/linux), jalankan `sudo tailscale up`, lalu login dengan akun yang sama dengan HP.
+3. Buka aplikasi **kcgdesk** dari menu aplikasi:
+   - **Atur password** (minimal 8 karakter).
+   - Nyalakan **kcgdesk aktif**. Saat pertama kali, GNOME menampilkan dialog izin: aktifkan **Allow Remote Interaction**, lalu klik **Share**.
+   - Nyalakan **Nyalakan otomatis** supaya kcgdesk menyala setiap kali login.
+4. Scan QR di aplikasi itu dengan HP, lalu masukkan password.
+
+Isi paket:
+
+| Lokasi | Isi |
+|---|---|
+| `/usr/bin/kcgdesk` | Agent |
+| `/usr/bin/kcgdesk-control` | Aplikasi pengaturan (menu **kcgdesk**) |
+| `/usr/lib/systemd/user/kcgdesk.service` | Layanan per pengguna; port hanya dibuka di alamat Tailscale (`-addr tailscale:8090`) |
+
+Layanannya tidak menyala sendiri setelah paket dipasang. Setiap akun di laptop mengatur password dan menyalakannya sendiri dari aplikasi. Encoder dipilih otomatis: VA-API (GPU) kalau GPU-nya bisa meng-encode H.264, selain itu openh264 (CPU).
+
+Menghapus (pengaturan di `~/.config/kcgdesk` tidak ikut terhapus):
+
+```bash
+systemctl --user disable --now kcgdesk
+sudo apt remove kcgdesk
+```
+
+Kalau kcgdesk sebelumnya dipasang manual dari source, hapus dulu layanan dan launcher lamanya. File layanan di `~/.config/systemd/user` selalu didahulukan systemd daripada versi paket:
+
+```bash
+systemctl --user disable --now kcgdesk
+rm ~/.config/systemd/user/kcgdesk.service ~/.local/share/applications/local.kcgdesk.Control.desktop
+systemctl --user daemon-reload
+```
+
+### Build paket .deb
+
+```bash
+VERSION=0.1.0 linux/build-deb.sh
+```
+
+Hasilnya `dist/kcgdesk_0.1.0_amd64.deb` (pakai `ARCH=arm64` untuk laptop ARM). Cukup `go` dan `dpkg-deb`, tanpa sudo.
+
+### Menerbitkan rilis
+
+Build kedua paket, lalu unggah ke GitHub Releases. Butuh [GitHub CLI](https://cli.github.com): `sudo apt install gh`, lalu `gh auth login`.
+
+```bash
+VERSION=0.1.0 linux/build-deb.sh
+VERSION=0.1.0 windows/build.sh
+gh release create v0.1.0 dist/kcgdesk_0.1.0_amd64.deb dist/kcgdesk-setup-0.1.0.exe --title "kcgdesk 0.1.0"
+```
+
 ## Kebutuhan
 
 - Ubuntu dengan GNOME di Wayland (sudah dites di Ubuntu 26.04 / GNOME 50)
-- GStreamer: `gstreamer1.0-pipewire`, `gstreamer1.0-plugins-bad` (vah264enc/openh264enc), `gstreamer1.0-plugins-good`
-- Go 1.22+ untuk build
+- GStreamer: `gstreamer1.0-pipewire`, `gstreamer1.0-plugins-bad` (vah264enc/openh264enc), `gstreamer1.0-plugins-good` (paket .deb memasangnya sendiri)
+- Go 1.26+ untuk build
 - Browser yang bisa H.264 di WebRTC: Chrome, Chromium, atau Edge. Firefox butuh plugin OpenH264.
 
 ## Build & jalan
@@ -139,7 +209,7 @@ Panel kontrol kecil (GTK4 + libadwaita, Python bawaan sistem) untuk mengatur kcg
 | **Akses dari HP** | Alamat (dengan tombol salin) dan QR untuk di-scan HP |
 | **Password** | Atur atau ganti password; kcgdesk langsung dinyalakan ulang supaya password baru berlaku |
 
-Pasang ke menu aplikasi, lalu cari **kcgdesk**:
+Paket .deb sudah memasangnya ke menu aplikasi. Kalau menjalankan kcgdesk dari folder proyek (source), pasang ke menu dengan perintah ini, lalu cari **kcgdesk**:
 
 ```bash
 sh ui/install.sh
