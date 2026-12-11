@@ -53,7 +53,7 @@ Version: $VERSION
 Architecture: $ARCH
 Maintainer: $MAINTAINER
 Installed-Size: $(du -sk --exclude=DEBIAN "$PKG" | cut -f1)
-Depends: gstreamer1.0-tools, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, xdg-desktop-portal, xdg-desktop-portal-gnome, python3, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, librsvg2-common
+Depends: gstreamer1.0-tools, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, pipewire-bin, libpipewire-0.3-modules, xdg-desktop-portal, xdg-desktop-portal-gnome, python3, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, librsvg2-common
 Suggests: tailscale
 Section: net
 Priority: optional

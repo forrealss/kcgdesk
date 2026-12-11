@@ -150,7 +150,12 @@ class Window(Adw.ApplicationWindow):
                 n = st.get("viewers", 0) if st else 0
                 sharing = st.get("sharing", False) if st else False
                 if n:
-                    self.active_row.set_subtitle(f"Menyala · {n} perangkat terhubung · layar sedang dibagikan")
+                    extra = ""
+                    if st.get("audio", 0):
+                        extra += " · suara laptop terkirim ke HP"
+                    if st.get("mic", False):
+                        extra += " · mic HP dipakai"
+                    self.active_row.set_subtitle(f"Menyala · {n} perangkat terhubung · layar sedang dibagikan{extra}")
                 elif sharing:
                     self.active_row.set_subtitle("Menyala · berbagi layar berhenti sebentar lagi")
                 else:

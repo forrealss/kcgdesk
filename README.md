@@ -21,8 +21,12 @@ Ubuntu (agent "kcgdesk", jalan di sesi user yang sudah login)
      │
      ├─ PipeWire ─► gst-launch: vapostproc ─► vah264enc ─► rtph264pay ─► pipe ─► Go/Pion ─► WebRTC (video)
      └─ NotifyPointer*/NotifyKeyboardKeycode ◄────────────── data channel WebRTC (input) ◄──┐
+  suara laptop (saat Suara nyala):                                                          │
+     PipeWire (speaker) ─► gst-launch: opusenc ─► rtpopuspay ─► pipe ─► Go/Pion ─► WebRTC   │
+  mic HP (saat Mic nyala):                                                                  │
+     "Mic HP (kcgdesk)" ◄─ module-rtp-source ◄─ UDP 127.0.0.1 ◄─ Go/Pion ◄─ WebRTC          │
                                                                                             │
-Browser: http://<ip>:8090/#token=...  ── video H.264, mouse, scroll, keyboard ──────────────┘
+Browser: http(s)://<ip>:8090/  ── video H.264, suara, mic, mouse, scroll, keyboard ─────────┘
 
 Windows (aplikasi tray "kcgdesk.exe", jalan sebagai pengguna yang login)
   ffmpeg.exe: ddagrab (DXGI) ─► encoder GPU/CPU ─► RTP ─► UDP 127.0.0.1 ─► Go/Pion ─► WebRTC
@@ -43,6 +47,9 @@ Windows (aplikasi tray "kcgdesk.exe", jalan sebagai pengguna yang login)
 | `*_windows.go`, `wintypes.go` | Windows: SendInput, deteksi layar terkunci, ikon tray, autostart, job object FFmpeg |
 | `windows/` | Installer NSIS, skrip build, ikon (`windows/icons/gen.go`) |
 | `viewer.go` | Satu koneksi WebRTC per viewer; HTTP `/config`, `/offer`, `/bye` untuk jalur LAN |
+| `audio.go` | Suara laptop ke viewer dan mic HP ke laptop: track Opus, tombol nyala/mati, hanya satu HP yang didengar |
+| `audio_linux.go` | Linux: penangkap suara (GStreamer) dan mic virtual "Mic HP (kcgdesk)" (PipeWire module-rtp-source) |
+| `tlsmux.go` | HTTP dan HTTPS di port yang sama (HTTPS dibutuhkan browser untuk mic), sertifikat buatan sendiri |
 | `quality.go` | Preset kualitas (hemat/seimbang/tajam) yang dipilih dari viewer |
 | `auth.go` | Token atau password (bcrypt), pembatas tebakan, `-set-password` |
 | `status.go` | File status + QR (SVG) untuk aplikasi kcgdesk di laptop |
@@ -117,6 +124,7 @@ gh release create v0.1.0 dist/kcgdesk_0.1.0_amd64.deb dist/kcgdesk-setup-0.1.0.e
 
 - Ubuntu dengan GNOME di Wayland (sudah dites di Ubuntu 26.04 / GNOME 50)
 - GStreamer: `gstreamer1.0-pipewire`, `gstreamer1.0-plugins-bad` (vah264enc/openh264enc), `gstreamer1.0-plugins-good` (paket .deb memasangnya sendiri)
+- Suara dan mic: plugin Opus/RTP GStreamer (`gstreamer1.0-plugins-base`/`-good`) dan PipeWire 1.x (`pipewire-bin`, `libpipewire-0.3-modules`), semuanya bawaan Ubuntu. Dengan PipeWire lama, mic memakai jalur GStreamer cadangan.
 - Go 1.26+ untuk build
 - Browser yang bisa H.264 di WebRTC: Chrome, Chromium, atau Edge. Firefox butuh plugin OpenH264.
 
@@ -167,36 +175,62 @@ Pola kontrolnya diadaptasi dari klien remote desktop seperti RustDesk dan AnyDes
 | **Kirim teks** | Tempel teks panjang (URL, kata sandi, kode); diketik ke jendela yang aktif di Ubuntu. |
 | **Tampilan** (desktop) | Pas layar, atau Ukuran asli 1:1 (lebih tajam; tampilan bergeser mengikuti mouse). |
 
-**HP / tablet:** ada dua mode, dan bisa diganti lewat tombol paling kiri di bar bawah.
+**HP / tablet:** ada tiga mode. Ketuk tombol paling kiri di bar bawah untuk memilih.
 
-| Gestur | Mode **Mouse** (default, seperti touchpad) | Mode **Sentuh** |
+| Gestur | Mode **Touchpad** (seperti touchpad laptop) | Mode **Mouse** (default) | Mode **Sentuh** |
+|---|---|---|---|
+| Geser 1 jari | Gerakkan kursor | Gerakkan kursor | Seret (drag) |
+| Ketuk | Klik kiri di kursor | Klik kiri di kursor | Klik kiri di titik itu |
+| Ketuk 2 kali | Klik ganda | Klik ganda | Klik ganda |
+| Ketuk 2 kali, tahan, geser | Seret (drag) | Seret (drag) | – |
+| Tekan lama / ketuk 2 jari | Klik kanan | Klik kanan | Klik kanan |
+| Geser 2 jari | Scroll halus (kinetik) | Scroll halus (kinetik) | Scroll halus (kinetik) |
+| Cubit | Zoom di kursor; kursor terkunci di tengah dan tampilan yang ikut bergeser, sampai mentok di tepi | Sama seperti Touchpad | Zoom & geser tampilan |
+| Ketuk 3 jari | Klik tengah | Activities (Windows: Start) | Activities (Windows: Start) |
+| Geser 3–4 jari | Gestur sistem, lihat tabel di bawah | – | – |
+
+Gestur tiga dan empat jari di mode Touchpad mengikuti bawaan touchpad di OS yang di-remote:
+
+| Gestur | Ubuntu | Windows |
 |---|---|---|
-| Geser 1 jari | Gerakkan kursor | Seret (drag) |
-| Ketuk | Klik kiri di kursor | Klik kiri di titik itu |
-| Ketuk 2 kali | Klik ganda | Klik ganda |
-| Ketuk 2 kali, tahan, geser | Seret (drag) | – |
-| Tekan lama / ketuk 2 jari | Klik kanan | Klik kanan |
-| Geser 2 jari | Scroll halus (kinetik) | Scroll halus (kinetik) |
-| Cubit | Zoom di kursor; saat di-zoom kursor terkunci di tengah dan tampilan yang ikut bergeser, sampai mentok di tepi | Zoom & geser tampilan |
-| Ketuk 3 jari | Activities | Activities |
+| Geser 3 jari ke atas | Activities | Task View (semua jendela) |
+| Geser 3 jari ke bawah | Tutup Activities, atau tampilkan desktop | Tampilkan desktop |
+| Geser 3 jari ke kiri / kanan | Workspace berikutnya / sebelumnya | Aplikasi berikutnya / sebelumnya |
+| Geser 4 jari ke kiri / kanan | Jendela berikutnya / sebelumnya | Desktop virtual berikutnya / sebelumnya |
 
-Scroll memakai **dua** jari (bukan tiga seperti di RustDesk), karena geser tiga jari dipakai sebagian HP untuk screenshot, misalnya di HyperOS.
+Satu gestur menjalankan satu aksi, dan di HP muncul keterangan aksinya. Scroll memakai **dua** jari (bukan tiga seperti di RustDesk). Kalau HP ikut mengambil screenshot saat menggeser tiga jari (misalnya di HyperOS), matikan gestur screenshot tiga jari di pengaturan HP, atau pakai mode Mouse.
 
 - **Keyboard** membuka keyboard HP. **Tombol** menampilkan baris Ctrl, Alt, Shift, Super, Esc, Tab, panah, Home/End, PgUp/PgDn, Del, ⌫, Enter, dan F1–F12.
 - Ctrl/Alt/Shift/Super di baris itu bersifat "lengket": ketuk sekali = berlaku untuk tombol, karakter, atau klik berikutnya; ketuk lagi = terkunci; ketuk ketiga = mati. Contohnya Ctrl lalu ketik `c` di keyboard HP menghasilkan Ctrl+C.
-- Kecepatan kursor mode Mouse diatur di **Menu → Bantuan gestur**.
+- Kecepatan kursor mode Touchpad dan Mouse diatur di **Menu → Bantuan gestur**.
 - Putar HP ke landscape dan pakai **Layar penuh** supaya gambar lebih besar.
 
 | Flag | Default | Keterangan |
 |---|---|---|
 | `-addr` | `:8090` | Alamat HTTP. `tailscale:8090` = hanya bisa diakses lewat Tailscale (HTTP dan video); `127.0.0.1:8090` = hanya dari laptop/proxy. |
 | `-token` | acak | Token akses. Bisa juga diisi lewat env `DESK_TOKEN`. |
-| `-encoder` | `va` | `va` = GPU (VA-API), `openh264` = CPU (cadangan) |
+| `-encoder` | `auto` | `auto` = VA-API kalau GPU bisa, selain itu openh264; `va` = GPU (VA-API); `openh264` = CPU |
 | `-bitrate` | `8000` | Bitrate maksimum (kbps) |
 | `-fps` | `30` | Batas frame per detik (layar 144 Hz tidak perlu dikirim 144 fps) |
 | `-relay` | `$DESK_RELAY_URL` | URL kcgdesk-relay, mis. `wss://kcgdesk.domainmu.com/agent`; kuncinya di env `DESK_RELAY_KEY` |
 | `-reset` | | Lupakan izin tersimpan dan tampilkan dialog GNOME lagi |
 | `-set-password` | | Atur password akses (disimpan sebagai hash), lalu keluar |
+
+### Suara dan mic
+
+Dua tombol di bar atas viewer, di sebelah **Keluar** (juga ada di **Menu → Suara**). Keduanya bisa dinyalakan dan dimatikan kapan saja tanpa memutus sesi.
+
+| Tombol | Fungsi |
+|---|---|
+| **Suara** (ikon speaker) | Suara yang sedang diputar laptop ikut terdengar di HP (Opus 96 kbps stereo); speaker laptop tetap bunyi. Pilihan ini diingat per perangkat. Penangkap suara di laptop hanya jalan selama ada HP yang menyalakan Suara. |
+| **Mic** (ikon mic) | Mic HP jadi mic di laptop bernama **Mic HP (kcgdesk)**. Pilih mic itu di aplikasinya (Meet, Zoom, Discord, perekam suara) atau di Settings → Sound → Input. Mic selalu mati setiap halaman viewer dibuka. Hanya satu HP yang didengar: HP yang terakhir menyalakan Mic mengambil alih. |
+
+- **Mic butuh HTTPS** (aturan browser). kcgdesk melayani HTTP dan HTTPS di port yang sama, jadi cukup ganti awalan alamatnya: `https://<ip-tailscale>:8090/`. Kalau Mic diketuk di halaman HTTP, viewer menjelaskan ini dan menyediakan tombol **Buka lewat HTTPS**.
+- Sertifikat HTTPS-nya dibuat sendiri oleh kcgdesk (`~/.config/kcgdesk/tls-cert.pem`), jadi saat pertama dibuka browser memperingatkan bahwa sertifikatnya tidak dikenal: pilih **Lanjutan → Lanjutkan ke situs**. Bagi browser, alamat HTTPS itu situs lain, jadi password perlu dimasukkan sekali lagi di sana. Sertifikat diganti otomatis kalau alamat laptop berubah atau masa berlakunya hampir habis, dan peringatannya muncul sekali lagi.
+- "Mic HP (kcgdesk)" tidak pernah dipilih otomatis jadi mic utama laptop. Saat HP tidak mengirim suara, isinya hening. Mic virtual ini menyesuaikan diri dengan jam HP, jadi suaranya tidak putus-putus walau dipakai lama.
+- Kalau Suara dan Mic nyala bersamaan, pakai earphone di HP supaya suara laptop tidak masuk lagi ke mic (gema).
+- Kalau browser menahan suara (aturan autoplay), muncul pesan **Ketuk layar untuk menyalakan suara**.
+- Versi Windows belum mendukung suara dan mic; tombolnya tidak muncul.
 
 ## Aplikasi kcgdesk di laptop
 
@@ -204,7 +238,7 @@ Panel kontrol kecil (GTK4 + libadwaita, Python bawaan sistem) untuk mengatur kcg
 
 | Bagian | Fungsi |
 |---|---|
-| **kcgdesk aktif** | Saklar hidup/mati (`systemctl --user start/stop kcgdesk`), plus jumlah perangkat yang sedang terhubung |
+| **kcgdesk aktif** | Saklar hidup/mati (`systemctl --user start/stop kcgdesk`), plus jumlah perangkat yang sedang terhubung, dan apakah suara laptop sedang dikirim ke HP atau mic HP sedang dipakai |
 | **Nyalakan otomatis** | Menyala sendiri setiap kali login (`systemctl --user enable/disable kcgdesk`) |
 | **Akses dari HP** | Alamat (dengan tombol salin) dan QR untuk di-scan HP |
 | **Password** | Atur atau ganti password; kcgdesk langsung dinyalakan ulang supaya password baru berlaku |
@@ -314,6 +348,7 @@ kcgdesk berjalan sebagai program biasa milik pengguna yang login, bukan layanan 
 - Layar kunci, layar login, dan jendela izin admin (UAC) tidak bisa ditangkap atau diklik dari HP.
 - Jendela program yang jalan sebagai administrator (mis. Task Manager) terlihat, tapi tidak bisa diklik atau diketik.
 - Hanya layar utama yang dibagikan.
+- Belum ada suara dan mic HP.
 - Exe dan installer belum bertanda tangan digital, jadi SmartScreen/antivirus bisa memberi peringatan.
 
 ## Akses dari luar rumah: Tailscale (cara yang dipakai)
@@ -415,13 +450,15 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dis
 
 - Siapa pun yang punya token atau password bisa mengendalikan layar sepenuhnya. Mode password lebih aman karena QR dan bookmark tidak memuat rahasia.
 - Token dikirim di fragmen URL (`#`) dan header `Authorization`, jadi tidak tercatat di log server. Password tidak pernah ditulis ke URL.
-- Video dan input WebRTC terenkripsi (DTLS/SRTP). Di LAN, halaman dan signaling masih **HTTP biasa**. Dari internet, selalu lewat **Tailscale** (seluruh lalu lintas terenkripsi WireGuard) atau **kcgdesk-relay dengan HTTPS**. Jangan membuka port 8090 laptop ke publik.
+- Video, suara, mic, dan input WebRTC terenkripsi (DTLS/SRTP). Di LAN, halaman dan signaling memakai **HTTP biasa**, atau HTTPS dengan sertifikat buatan kcgdesk (wajib untuk mic HP). Dari internet, selalu lewat **Tailscale** (seluruh lalu lintas terenkripsi WireGuard) atau **kcgdesk-relay dengan HTTPS**. Jangan membuka port 8090 laptop ke publik.
 - Lewat Tailscale, semua perangkat di tailnet-mu bisa menjangkau port 8090; token tetap wajib. Kalau tailnet dipakai bersama orang lain, batasi lewat ACL Tailscale.
+- Peringatan sertifikat HTTPS wajar saat pertama kali dan setelah sertifikat diganti (lihat [Suara dan mic](#suara-dan-mic)). Kalau peringatan muncul lagi padahal alamat laptop tidak berubah, jangan dilanjutkan.
+- Suara laptop hanya dikirim ke HP yang menyalakan Suara, dan mic HP hanya terbuka selama tombol Mic nyala. Aplikasi kcgdesk di laptop menampilkan keduanya saat sedang dipakai.
 
 ## Batasan saat ini
 
 - Hanya jalan di sesi yang sudah login **dan tidak terkunci**. Di Ubuntu, layar login GDM dan lock screen tidak terjangkau portal (pembatasan GNOME/Wayland, bukan bug). Batasan versi Windows ada di [bagiannya sendiri](#batasan-versi-windows).
-- Satu monitor (stream pertama), tanpa audio, clipboard, dan transfer file.
+- Satu monitor (stream pertama), tanpa clipboard dan transfer file. Suara dan mic HP baru ada di Ubuntu.
 - kcgdesk-relay melayani satu komputer. TURN lewat TCP/TLS 443 hanya tersedia dengan TURN Cloudflare.
 - Shortcut browser seperti Ctrl+W tidak bisa ditangkap, kecuali di layar penuh dengan Keyboard Lock (Chrome, di localhost/HTTPS).
 - Input memakai method D-Bus portal `Notify*`. Bisa ditingkatkan ke libei (`ConnectToEIS`) supaya overhead lebih kecil.
@@ -429,7 +466,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dis
 ## Ide langkah berikutnya
 
 - Clipboard lewat portal `org.freedesktop.portal.Clipboard` (`RequestClipboard` sebelum `Start`)
-- Audio: monitor sink PipeWire → Opus → track WebRTC kedua
+- Suara dan mic HP di Windows (WASAPI loopback, driver mic virtual)
 - Bitrate adaptif (TWCC/REMB) dan pilihan resolusi
 - Pilih monitor, multi-monitor
 - Banyak komputer per relay (ID per mesin, seperti ID AnyDesk)

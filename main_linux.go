@@ -104,7 +104,8 @@ func run(o options) {
 
 	a, err := startViewerAgent(agentParams{ln: ln, tsOnly: tsOnly, access: access, desk: portal,
 		starter: starter, bitrate: o.bitrate, fps: o.fps, relayURL: o.relayURL, relayKey: relayKey,
-		onViewers: status.SetViewers})
+		audio: newAudioBackend(), certDir: filepath.Join(cfgDir, "kcgdesk"),
+		onViewers: status.SetViewers, onAV: status.SetAV})
 	if err != nil {
 		log.Fatal(err)
 	}

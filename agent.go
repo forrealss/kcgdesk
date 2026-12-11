@@ -5,6 +5,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"log"
 	"net"
 	"net/http"
 	"time"
@@ -34,14 +36,18 @@ type agentParams struct {
 	fps       int
 	relayURL  string
 	relayKey  string
-	onViewers func(n int)         // jumlah viewer berubah
-	onConnect func(remote string) // viewer baru tersambung (alamat IP-nya)
+	audio     audioBackend                  // suara komputer & mic virtual; nil = tidak ada
+	certDir   string                        // folder sertifikat HTTPS (self-signed); "" = tanpa HTTPS
+	onViewers func(n int)                   // jumlah viewer berubah
+	onConnect func(remote string)           // viewer baru tersambung (alamat IP-nya)
+	onAV      func(listeners int, mic bool) // Suara/Mic dinyalakan atau dimatikan
 }
 
 type viewerAgent struct {
 	srv     *server
 	capt    *Capturer
 	httpSrv *http.Server
+	ln      net.Listener
 	cancel  context.CancelFunc
 	// Served menerima hasil server HTTP kalau berhenti sendiri (error).
 	Served chan error
@@ -64,7 +70,11 @@ func startViewerAgent(p agentParams) (*viewerAgent, error) {
 
 	s := &server{auth: p.access, desk: p.desk, track: track, capt: capt,
 		api: newWebRTCAPI(p.tsOnly), peers: map[string]*webrtc.PeerConnection{}, logouts: map[string]bool{},
-		share: &sharing{p: p.desk, grace: 10 * time.Second}, onConnect: p.onConnect}
+		share: &sharing{p: p.desk, grace: 10 * time.Second}, onConnect: p.onConnect,
+		chans: map[string]*webrtc.DataChannel{}, onAV: p.onAV}
+	if err := s.setupAudio(p.audio); err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.HandleFunc("GET /config", s.config)
@@ -72,13 +82,24 @@ func startViewerAgent(p agentParams) (*viewerAgent, error) {
 	mux.HandleFunc("POST /bye", s.bye)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	a := &viewerAgent{srv: s, capt: capt, cancel: cancel, Served: make(chan error, 1),
+	a := &viewerAgent{srv: s, capt: capt, cancel: cancel, ln: p.ln, Served: make(chan error, 1),
 		httpSrv: &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}}
-	go func() {
-		if err := a.httpSrv.Serve(p.ln); err != nil && err != http.ErrServerClosed {
-			a.Served <- err
+	// HTTP dan HTTPS di port yang sama (HTTPS dibutuhkan browser untuk mic).
+	plain, secure := splitTLS(p.ln)
+	serve := func(ln net.Listener) {
+		if err := a.httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			select {
+			case a.Served <- err:
+			default:
+			}
 		}
-	}()
+	}
+	go serve(plain)
+	if cfg := viewerTLS(p.certDir, p.ln.Addr()); cfg != nil {
+		go serve(tls.NewListener(secure, cfg))
+	} else {
+		secure.Close() // tanpa sertifikat: koneksi HTTPS ditolak
+	}
 	if p.relayURL != "" {
 		go s.runRelay(ctx, p.relayURL, p.relayKey)
 	}
@@ -90,9 +111,29 @@ func startViewerAgent(p agentParams) (*viewerAgent, error) {
 func (a *viewerAgent) Close() {
 	a.cancel()
 	_ = a.httpSrv.Close()
+	_ = a.ln.Close()
 	a.srv.closeAllViewers()
 	a.srv.share.Shutdown()
 	a.capt.Stop()
+	a.srv.stopAudio()
+}
+
+// viewerTLS: konfigurasi HTTPS dengan sertifikat self-signed di certDir;
+// nil kalau certDir kosong atau sertifikat gagal dibuat.
+func viewerTLS(certDir string, addr net.Addr) *tls.Config {
+	if certDir == "" {
+		return nil
+	}
+	var ip net.IP
+	if ta, ok := addr.(*net.TCPAddr); ok {
+		ip = ta.IP
+	}
+	cfg, err := selfSignedTLS(certDir, ip)
+	if err != nil {
+		log.Printf("https: sertifikat gagal dibuat (%v); viewer hanya lewat http", err)
+		return nil
+	}
+	return cfg
 }
 
 // DisconnectAll memutus semua viewer tanpa mematikan agent.

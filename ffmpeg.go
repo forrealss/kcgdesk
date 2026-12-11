@@ -226,8 +226,36 @@ func (u *udpRTP) Desc() string { return u.desc }
 // logLines meneruskan keluaran proses (mis. stderr ffmpeg) ke log, per baris.
 type logLines struct {
 	prefix string
+	skip   string // baris yang memuat teks ini (huruf kecil) tidak dicatat: pesan rutin yang tidak berguna
 	mu     sync.Mutex
 	buf    []byte
+	errMsg string // error pertama (gst-launch "ERROR:", pipewire "[E]"), untuk ditampilkan ke pengguna
+}
+
+// gstErrorText: "ERROR: from element /GstPipeline:pipeline0/GstX:x0: pesan" -> "pesan".
+func gstErrorText(line string) string {
+	s := strings.TrimSpace(strings.TrimPrefix(line, "ERROR:"))
+	if rest, ok := strings.CutPrefix(s, "from element "); ok {
+		if i := strings.Index(rest, ": "); i >= 0 {
+			return strings.TrimSpace(rest[i+2:])
+		}
+	}
+	return s
+}
+
+// pwErrorText: "[E][01:02:03.456] mod.x | [file.c: 12 fn()] pesan" -> "pesan".
+func pwErrorText(line string) string {
+	if i := strings.LastIndex(line, "] "); i >= 0 {
+		return strings.TrimSpace(line[i+2:])
+	}
+	return line
+}
+
+// firstError: pesan error pertama dari proses, kalau ada.
+func (l *logLines) firstError() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.errMsg
 }
 
 func (l *logLines) Write(p []byte) (int, error) {
@@ -239,8 +267,14 @@ func (l *logLines) Write(p []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		if line := strings.TrimSpace(string(l.buf[:i])); line != "" {
+		if line := strings.TrimSpace(string(l.buf[:i])); line != "" && (l.skip == "" || !strings.Contains(strings.ToLower(line), l.skip)) {
 			log.Print(l.prefix + line)
+			if l.errMsg == "" && strings.HasPrefix(line, "ERROR:") {
+				l.errMsg = gstErrorText(line)
+			}
+			if l.errMsg == "" && strings.HasPrefix(line, "[E]") {
+				l.errMsg = pwErrorText(line)
+			}
 		}
 		l.buf = l.buf[i+1:]
 	}

@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,12 +29,16 @@ type server struct {
 	track     *webrtc.TrackLocalStaticRTP
 	capt      *Capturer
 	api       *webrtc.API
-	share     *sharing            // sesi berbagi layar, dibuka hanya selama ada viewer
-	onConnect func(remote string) // viewer baru tersambung (untuk notifikasi di PC); boleh nil
+	share     *sharing                      // sesi berbagi layar, dibuka hanya selama ada viewer
+	onConnect func(remote string)           // viewer baru tersambung (untuk notifikasi di PC); boleh nil
+	acap      *audioCapturer                // suara komputer ke viewer (audio.go); nil = tidak tersedia
+	mic       *micRouter                    // mic HP ke mic virtual komputer; nil = tidak tersedia
+	onAV      func(listeners int, mic bool) // Suara/Mic dinyalakan atau dimatikan; boleh nil
 
 	mu      sync.Mutex
 	peers   map[string]*webrtc.PeerConnection // id viewer -> koneksi, untuk bye
 	logouts map[string]bool                   // viewer yang menekan Keluar
+	chans   map[string]*webrtc.DataChannel    // id viewer -> data channel "input", untuk kabar Suara/Mic
 }
 
 // closeAllViewers memutus semua viewer, mis. saat layar dikunci. Viewer akan
@@ -103,33 +108,82 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 		release(false)
 		return "", "", statusError{http.StatusInternalServerError, err.Error()}
 	}
+	idBytes := make([]byte, 16)
+	_, _ = rand.Read(idBytes)
+	id := hex.EncodeToString(idBytes)
+
 	sender, err := pc.AddTrack(s.track)
 	if err != nil {
 		_ = pc.Close()
 		release(false)
 		return "", "", statusError{http.StatusInternalServerError, err.Error()}
 	}
-	go func() { // RTCP (NACK, laporan) harus dibaca supaya interceptor jalan
-		buf := make([]byte, 1500)
-		for {
-			if _, _, err := sender.Read(buf); err != nil {
+	go drainRTCP(sender.Read)
+
+	// Suara (track Opus bersama) dan mic HP, kalau komputer ini mendukung dan
+	// browser menawarkan baris audio. Keduanya baru mengalir setelah
+	// dinyalakan dari viewer (pesan "audio"/"mic" di data channel).
+	audioLine := strings.Contains(offerSDP, "m=audio")
+	canAudio, canMic := audioLine && s.acap != nil, audioLine && s.mic != nil
+	if canAudio {
+		dir := webrtc.RTPTransceiverDirectionSendonly
+		if canMic {
+			dir = webrtc.RTPTransceiverDirectionSendrecv
+		}
+		tr, err := pc.AddTransceiverFromTrack(s.acap.track, webrtc.RTPTransceiverInit{Direction: dir})
+		if err != nil {
+			_ = pc.Close()
+			release(false)
+			return "", "", statusError{http.StatusInternalServerError, err.Error()}
+		}
+		go drainRTCP(tr.Sender().Read)
+	}
+	if canMic {
+		pc.OnTrack(func(t *webrtc.TrackRemote, r *webrtc.RTPReceiver) {
+			if t.Kind() != webrtc.RTPCodecTypeAudio {
 				return
 			}
-		}
-	}()
+			go drainRTCP(r.Read)
+			pt := uint8(t.PayloadType())
+			for {
+				p, _, err := t.ReadRTP()
+				if err != nil {
+					return
+				}
+				if p.PayloadType == pt { // hanya Opus yang dinegosiasikan
+					s.mic.Write(id, p)
+				}
+			}
+		})
+	}
 
 	input := newInputHandler(s.desk)
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
 		if dc.Label() != "input" {
 			return
 		}
-		dc.OnOpen(func() { // ukuran layar asli (untuk skala scroll) dan OS (untuk teks & pintasan)
+		// ukuran layar asli (untuk skala scroll), OS (untuk teks & pintasan),
+		// dan fitur suara yang tersedia (untuk tombol Suara/Mic)
+		dc.OnOpen(func() {
+			s.mu.Lock()
+			if s.peers[id] != nil {
+				if s.chans == nil {
+					s.chans = map[string]*webrtc.DataChannel{}
+				}
+				s.chans[id] = dc
+			}
+			s.mu.Unlock()
 			st := s.desk.CurrentStream()
-			_ = dc.SendText(fmt.Sprintf(`{"t":"size","w":%d,"h":%d,"os":%q}`, st.Width, st.Height, runtime.GOOS))
+			_ = dc.SendText(fmt.Sprintf(`{"t":"size","w":%d,"h":%d,"os":%q,"audio":%t,"mic":%t}`,
+				st.Width, st.Height, runtime.GOOS, canAudio, canMic))
 		})
 		dc.OnMessage(func(m webrtc.DataChannelMessage) {
 			if name, ok := qualityRequest(m.Data); ok {
 				s.setQuality(name, dc)
+				return
+			}
+			if kind, on, ok := avRequest(m.Data); ok {
+				s.setAV(id, who, kind, on, dc)
 				return
 			}
 			input.handle(m.Data)
@@ -140,9 +194,6 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 		})
 	})
 
-	idBytes := make([]byte, 16)
-	_, _ = rand.Read(idBytes)
-	id := hex.EncodeToString(idBytes)
 	s.mu.Lock()
 	s.peers[id] = pc
 	s.mu.Unlock()
@@ -173,6 +224,7 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 				delete(s.peers, id)
 				s.mu.Unlock()
 				input.releaseAll()
+				s.dropAV(id)
 				if v.started {
 					s.capt.Release()
 				}
@@ -208,7 +260,7 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 	case <-gathered:
 	case <-time.After(5 * time.Second):
 	}
-	return pc.LocalDescription().SDP, id, nil
+	return monoMic(pc.LocalDescription().SDP), id, nil
 }
 
 // closeViewer menutup koneksi viewer berdasarkan id (dari bye). id acak

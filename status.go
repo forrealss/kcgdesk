@@ -24,6 +24,8 @@ type statusFile struct {
 		Label    string `json:"label"`
 		Viewers  int    `json:"viewers"`
 		Sharing  bool   `json:"sharing"` // sesi berbagi layar GNOME sedang terbuka
+		Audio    int    `json:"audio"`   // viewer yang sedang mendengarkan suara laptop
+		Mic      bool   `json:"mic"`     // mic HP sedang masuk ke "Mic HP (kcgdesk)"
 		Password bool   `json:"password"`
 		PID      int    `json:"pid"`
 		Started  string `json:"started"`
@@ -47,6 +49,16 @@ func newStatusFile(url, label string, password bool) *statusFile {
 	_ = writeAtomic(filepath.Join(dir, "qr.svg"), []byte(qrSVG(url)))
 	s.write()
 	return s
+}
+
+func (s *statusFile) SetAV(listeners int, mic bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.st.Audio, s.st.Mic = listeners, mic
+	s.mu.Unlock()
+	s.write()
 }
 
 func (s *statusFile) SetViewers(n int) {

@@ -33,12 +33,12 @@
   /* bar atas */
   #bar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; min-height: 40px;
     background: var(--bar); border-bottom: 1px solid var(--line); }
-  .brand { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-  .brand strong { font-weight: 650; letter-spacing: .02em; }
-  #dot { width: 8px; height: 8px; border-radius: 50%; background: var(--wait); }
+  .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .brand strong { font-weight: 650; letter-spacing: .02em; flex-shrink: 0; }
+  #dot { width: 8px; height: 8px; border-radius: 50%; background: var(--wait); flex-shrink: 0; }
   #dot[data-state="ok"] { background: var(--ok); }
   #dot[data-state="bad"] { background: var(--bad); }
-  #status { color: var(--muted); }
+  #status { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #stats { color: var(--muted); font-variant-numeric: tabular-nums; flex: 1; min-width: 0;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #kbd { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
@@ -48,12 +48,18 @@
   .actions::-webkit-scrollbar { display: none; }
   .actions button { flex: 0 0 auto; }
   @media (max-width: 760px) { #stats, #kbd { display: none; } }
+  /* tombol ikon Suara & Mic */
+  .av { display: flex; gap: 6px; flex-shrink: 0; }
+  .av button { padding: 4px 7px; line-height: 0; }
+  .av button svg { width: 18px; height: 18px; display: block; }
+  .av button:not(.on):not(.busy) { color: var(--muted); }
+  .av button.busy { color: var(--accent); opacity: .6; }
 
   /* layar remote */
   #stage { position: relative; flex: 1; min-height: 0; outline: none; cursor: crosshair; overflow: hidden;
     touch-action: none; -webkit-user-select: none; user-select: none; background: #000; }
   #video { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; transform-origin: 0 0; }
-  #toast { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 6px 12px; border-radius: 999px;
+  #toast { position: absolute; z-index: 1; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 6px 12px; border-radius: 999px;
     background: rgba(21,23,26,.92); border: 1px solid var(--line); pointer-events: none; white-space: nowrap; }
   #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     padding: 16px; background: rgba(11, 12, 14, .82); text-align: center; cursor: default; touch-action: auto; }
@@ -93,6 +99,7 @@
   .panel .note { color: var(--muted); margin: 10px 0 0; }
   .opts { display: grid; gap: 6px; }
   .opts.two { grid-template-columns: 1fr 1fr; }
+  .opts.three { grid-template-columns: repeat(3, 1fr); }
   .opts button, .grid button { text-align: left; padding: 9px 12px; white-space: normal; }
   .opts button small, .grid button small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
   .opts button.on small { color: color-mix(in srgb, var(--accent) 70%, var(--muted)); }
@@ -106,7 +113,8 @@
   .panel input[type=range] { width: 100%; accent-color: var(--accent); }
 
   body.touch .pc-only, body:not(.touch) .touch-only { display: none !important; }
-  body.touch #logout { margin-left: auto; } /* di HP: tombol Keluar di pojok kanan atas */
+  body.touch #logout, body.touch #av { margin-left: auto; } /* di HP: Suara, Mic, Keluar di pojok kanan atas */
+  body.touch #av:not([hidden]) + #logout { margin-left: 0; }
   body.touch #sheet { align-items: flex-end; padding: 0; }
   body.touch .panel { max-width: none; max-height: 78vh; border-radius: 14px 14px 0 0;
     padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
@@ -130,6 +138,10 @@
       <button type="button" id="fs">Layar penuh</button>
       <button type="button" id="reconnect">Sambung ulang</button>
     </div>
+    <div class="av" id="av" hidden>
+      <button type="button" id="audio" aria-pressed="false" aria-label="Suara"></button>
+      <button type="button" id="mic" aria-pressed="false" aria-label="Mic HP"></button>
+    </div>
     <button type="button" id="logout" class="danger" title="Putuskan koneksi">Keluar</button>
   </header>
   <main id="stage" tabindex="0">
@@ -148,6 +160,7 @@
     <button type="button" data-sheet="shortcuts">Pintasan</button>
     <button type="button" data-sheet="menu">Menu</button>
   </nav>
+  <audio id="sound" hidden></audio>
   <textarea id="ime" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"
     aria-label="Ketik ke Ubuntu"></textarea>
   <div id="sheet" hidden>
@@ -179,7 +192,13 @@ let pc = null, dc = null, viewerId = null, retryTimer = 0, statsTimer = 0, lastS
 // ?relay=1 memaksa video lewat TURN (untuk menguji jalur relay di VPS).
 const forceRelay = new URLSearchParams(location.search).has("relay");
 let quality = pref.get("quality", "");     // "", hemat, seimbang, tajam
-let mode = pref.get("mode", "mouse");      // HP: mouse (touchpad) atau touch (sentuh langsung)
+// Mode kontrol di HP: touchpad (kursor digeser + gestur 3–4 jari seperti
+// touchpad laptop), mouse (kursor digeser, gaya RustDesk) atau touch (sentuh langsung).
+const MODE_IDS = ["touchpad", "mouse", "touch"];
+let mode = pref.get("mode", "mouse");
+if (!MODE_IDS.includes(mode)) mode = "mouse";
+// Touchpad dan Mouse sama-sama menggeser kursor; Sentuh mengklik di titik yang disentuh.
+function cursorMode() { return mode !== "touch"; }
 let sens = Number(pref.get("sens", "1")) || 1;
 let showStats = pref.get("stats", "1") === "1";
 let remoteW = 0;                           // lebar layar yang di-remote (piksel), dikirim agent
@@ -241,6 +260,181 @@ async function rejected(res) {
   askPassword(res.status === 429 && msg ? msg[0].toUpperCase() + msg.slice(1) + "." : "Password salah, coba lagi.");
 }
 
+// ---------- suara laptop & mic HP ----------
+// Suara: agent menangkap suara yang diputar laptop dan mengirimnya sebagai
+// track audio, terpisah dari video (supaya video tidak ditunda demi lip-sync).
+// Mic: mic HP dikirim lewat transceiver audio yang sama; agent memutarnya ke
+// mic virtual "Mic HP (kcgdesk)" di laptop. Keduanya mati secara default dan
+// bisa dinyalakan/dimatikan kapan saja tanpa sambung ulang. Pilihan Suara
+// diingat; Mic tidak (setiap halaman dibuka, mic HP mati), dan mic HP hanya
+// terbuka selama tersambung.
+const sound = $("sound");
+const av = {
+  audio: { want: pref.get("audio", "0") === "1", on: false, cap: false },
+  mic: { want: false, on: false, cap: false },
+};
+let audioTx = null;      // transceiver audio koneksi sekarang (track mic HP dipasang di sini)
+let micStream = null;    // mic HP (getUserMedia) selama Mic nyala
+let micOpening = null;   // getUserMedia yang sedang menunggu izin
+let soundBlocked = false;
+
+function svgIcon(paths) {
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+    'stroke-linejoin="round" aria-hidden="true">' + paths + "</svg>";
+}
+const ICONS = {
+  audio: (on) => svgIcon('<path d="M4 9h3l5-4v14l-5-4H4z"/>' + (on
+    ? '<path d="M16 9a4 4 0 0 1 0 6"/><path d="M19 6a8 8 0 0 1 0 12"/>'
+    : '<path d="m16 9 5 6"/><path d="m21 9-5 6"/>')),
+  mic: (on) => svgIcon('<path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/>' +
+    '<path d="M6 11a6 6 0 0 0 12 0"/><path d="M12 17v4"/><path d="M9 21h6"/>' + (on ? "" : '<path d="m4 4 16 16"/>')),
+};
+const avName = (kind) => (kind === "audio" ? "Suara " + deviceName() : "Mic HP");
+
+function renderAV() {
+  $("av").hidden = !(av.audio.cap || av.mic.cap);
+  for (const kind of ["audio", "mic"]) {
+    const s = av[kind], b = $(kind);
+    // redup: menunggu jawaban agent, atau suara masih ditahan aturan autoplay
+    const waiting = s.want && (!s.on || (kind === "audio" && soundBlocked));
+    b.hidden = !s.cap;
+    b.classList.toggle("on", s.want && !waiting);
+    b.classList.toggle("busy", waiting);
+    b.setAttribute("aria-pressed", String(s.want));
+    b.setAttribute("aria-label", avName(kind));
+    b.innerHTML = ICONS[kind](s.want);
+    b.title = avName(kind) + ": " + (s.want ? (waiting ? "menyalakan…" : "nyala") : "mati") +
+      " (ketuk untuk " + (s.want ? "mematikan" : "menyalakan") + ")";
+  }
+  if (sheetName === "menu") openSheet("menu");
+}
+
+// sendAV memberi tahu agent keadaan yang diinginkan; agent membalas dengan
+// keadaan yang berlaku (atau error).
+function sendAV(kind) {
+  if (av[kind].cap && dc && dc.readyState === "open") send({ t: kind, on: av[kind].want });
+}
+
+function setAudio(on) {
+  av.audio.want = on;
+  pref.set("audio", on ? "1" : "0");
+  if (on) playSound(); else sound.pause();
+  sendAV("audio");
+  renderAV();
+}
+
+function playSound() {
+  const p = sound.play();
+  if (p) p.then(() => { if (soundBlocked) { soundBlocked = false; renderAV(); } }, (err) => {
+    if (err.name !== "NotAllowedError") return;
+    soundBlocked = true;
+    renderAV();
+    toast("Ketuk layar untuk menyalakan suara");
+  });
+}
+// Browser menahan suara sampai halaman disentuh/diklik (aturan autoplay).
+for (const type of ["pointerdown", "keydown"]) {
+  document.addEventListener(type, () => { if (soundBlocked && av.audio.want) { soundBlocked = false; playSound(); } }, true);
+}
+
+async function setMic(on) {
+  if (!on) {
+    av.mic.want = false;
+    sendAV("mic");
+    stopMicStream();
+    av.mic.on = false;
+    renderAV();
+    return;
+  }
+  // Mic hanya diizinkan browser di halaman HTTPS (atau localhost).
+  if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    openSheet("https");
+    return;
+  }
+  av.mic.want = true;
+  renderAV();
+  await startMic();
+}
+
+function openMic() {
+  if (micStream) return Promise.resolve(micStream);
+  if (!micOpening) {
+    micOpening = navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    }).then((stream) => {
+      if (micStream) { stream.getTracks().forEach((t) => t.stop()); return micStream; }
+      micStream = stream;
+      stream.getAudioTracks()[0].onended = () => { if (av.mic.want) { toast("Mic HP berhenti"); setMic(false); } };
+      return stream;
+    }).finally(() => { micOpening = null; });
+  }
+  return micOpening;
+}
+
+// startMic membuka mic HP, memasangnya di koneksi sekarang, lalu meminta
+// agent mendengarkannya. Tanpa koneksi, menunggu sampai tersambung lagi.
+async function startMic() {
+  if (!audioTx) return;
+  let stream;
+  try {
+    stream = await openMic();
+  } catch (err) {
+    av.mic.want = false;
+    renderAV();
+    toast(err.name === "NotAllowedError" ? "Izin mic ditolak browser" : "Mic HP tidak bisa dibuka: " + (err.message || err.name));
+    return;
+  }
+  if (!av.mic.want || !audioTx) { stopMicStream(); return; } // dimatikan/terputus selagi menunggu izin
+  try { await audioTx.sender.replaceTrack(stream.getAudioTracks()[0]); } catch (_) { return; }
+  sendAV("mic");
+}
+
+function stopMicStream() {
+  if (audioTx) audioTx.sender.replaceTrack(null).catch(() => {});
+  if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+}
+
+// Pesan dari agent: "size" (fitur yang tersedia) dan jawaban audio/mic.
+function avMessage(m) {
+  if (m.t === "size") {
+    av.audio.cap = !!m.audio;
+    av.mic.cap = !!m.mic;
+    if (av.audio.want && av.audio.cap) sendAV("audio");
+    if (av.mic.want && av.mic.cap) startMic();
+    else if (av.mic.want) { av.mic.want = false; stopMicStream(); }
+    renderAV();
+    return;
+  }
+  const s = av[m.t];
+  s.on = !!m.on;
+  if (m.err) { // gagal, atau mic diambil alih HP lain
+    toast(m.err);
+    s.want = false;
+    if (m.t === "audio") { pref.set("audio", "0"); sound.pause(); } else stopMicStream();
+  }
+  renderAV();
+}
+
+// Browser memakai stereo=1 di offer-nya sendiri untuk menerima Opus dalam
+// stereo; tanpa itu suara laptop diterima mono.
+function stereoOpus(sdp) {
+  const m = sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i);
+  if (!m) return sdp;
+  const fmtp = new RegExp("a=fmtp:" + m[1] + " [^\\r\\n]*");
+  if (!fmtp.test(sdp)) return sdp.replace(m[0], m[0] + "\r\na=fmtp:" + m[1] + " stereo=1");
+  return sdp.replace(fmtp, (line) => (/[ ;]stereo=/.test(line) ? line : line + ";stereo=1"));
+}
+
+function buildHttps(body) {
+  const url = "https://" + location.host + location.pathname + location.search + location.hash;
+  const tokenMode = new URLSearchParams(location.hash.slice(1)).has("token");
+  body.append(
+    el("p", { text: "Browser hanya mengizinkan mic di halaman aman (HTTPS). Buka kcgdesk lewat alamat yang sama dengan awalan https://." }),
+    el("p", { class: "note", text: "Pertama kali, browser memperingatkan bahwa sertifikatnya tidak dikenal, karena dibuat sendiri oleh kcgdesk di " +
+      deviceName() + ". Pilih Lanjutan, lalu Lanjutkan ke situs." + (tokenMode ? "" : " Password perlu dimasukkan sekali lagi di sana.") }),
+    el("div", { class: "row" }, el("button", { type: "button", class: "primary", onclick: () => { location.href = url; } }, "Buka lewat HTTPS")));
+}
+
 // ---------- koneksi WebRTC ----------
 function teardown(logout = false) {
   stopStats();
@@ -250,8 +444,11 @@ function teardown(logout = false) {
   if (viewerId) {
     try { navigator.sendBeacon("bye?id=" + encodeURIComponent(viewerId) + (logout ? "&logout=1" : "")); } catch (_) {}
   }
+  stopMicStream(); // mic HP tidak dibiarkan terbuka selama terputus
   if (pc) { pc.onconnectionstatechange = null; pc.close(); }
-  pc = null; dc = null; viewerId = null;
+  pc = null; dc = null; viewerId = null; audioTx = null;
+  av.audio.on = av.mic.on = false;
+  renderAV();
 }
 
 // Tombol Keluar: putuskan koneksi tanpa menyambung ulang. Password di memori
@@ -262,6 +459,8 @@ function logout() {
   connectGen++; // batalkan sambungan yang mungkin sedang berjalan
   ime.blur();
   closeSheet();
+  av.mic.want = false;
+  sound.pause();
   teardown(true);
   if (pref.get("remember", "0") !== "1") secret = "";
   overlay.innerHTML = `<div class="card"><strong>Kamu sudah keluar</strong>
@@ -322,6 +521,8 @@ async function connect() {
     if (!h264.length) { showMessage("Browser ini tidak mendukung H.264 untuk WebRTC. Coba Chrome/Chromium.", false); return; }
     tr.setCodecPreferences(h264.concat(codecs.filter((c) => c.mimeType === "video/rtx")));
   } catch (_) { /* browser lama: biarkan negosiasi default */ }
+  // Audio dua arah: suara laptop masuk, mic HP keluar (track dipasang saat Mic nyala).
+  audioTx = conn.addTransceiver("audio", { direction: "sendrecv" });
 
   dc = conn.createDataChannel("input", { ordered: true });
   dc.onopen = () => { if (quality) send({ t: "q", p: quality }); };
@@ -333,8 +534,14 @@ async function connect() {
       if (m.os && m.os !== remoteOS) { remoteOS = m.os; pref.set("os", m.os); applyOS(); if (sheetName) openSheet(sheetName); }
     }
     if (m.t === "q") { quality = m.p; if (sheetName === "quality" || sheetName === "menu") openSheet(sheetName); }
+    if (m.t === "size" || m.t === "audio" || m.t === "mic") avMessage(m);
   };
   conn.ontrack = (e) => {
+    if (e.track.kind === "audio") {
+      sound.srcObject = new MediaStream([e.track]);
+      if (av.audio.want) playSound();
+      return;
+    }
     video.srcObject = e.streams[0] || new MediaStream([e.track]);
     try { e.receiver.jitterBufferTarget = 0; } catch (_) {}
     try { e.receiver.playoutDelayHint = 0; } catch (_) {}
@@ -354,7 +561,9 @@ async function connect() {
   };
 
   try {
-    await conn.setLocalDescription(await conn.createOffer());
+    const offer = await conn.createOffer();
+    try { await conn.setLocalDescription({ type: "offer", sdp: stereoOpus(offer.sdp) }); }
+    catch (_) { await conn.setLocalDescription(offer); } // browser menolak SDP yang diubah: suara jadi mono
     await waitIce(conn);
     const res = await fetch("offer", {
       method: "POST",
@@ -537,7 +746,18 @@ function buildView(body) {
     el("h3", { text: "Lainnya" }), el("div", { class: "opts" }, statsToggle()));
 }
 
+function avOptions() {
+  const items = [];
+  if (av.audio.cap) items.push(option(avName("audio"), av.audio.want ? "Nyala: diputar di HP ini" : "Putar suara " + deviceName() + " di HP ini",
+    av.audio.want, () => setAudio(!av.audio.want)));
+  if (av.mic.cap) items.push(option("Mic HP", av.mic.want ? "Nyala: jadi \u201cMic HP (kcgdesk)\u201d di " + deviceName() : "Pakai mic HP sebagai mic " + deviceName(),
+    av.mic.want, () => setMic(!av.mic.want)));
+  return items;
+}
+
 function buildMenu(body) {
+  const avs = avOptions();
+  if (avs.length) body.append(el("h3", { text: "Suara" }), el("div", { class: "opts two" }, ...avs));
   body.append(el("h3", { text: "Kualitas gambar" }));
   buildQuality(body);
   body.append(el("h3", { text: "Lainnya" }), el("div", { class: "grid" },
@@ -549,17 +769,27 @@ function buildMenu(body) {
     statsToggle()));
 }
 
+// Nama dan penjelasan singkat tiap mode kontrol di HP.
+function modeName(m) { return m === "touchpad" ? "Touchpad" : m === "mouse" ? "Mouse" : "Sentuh"; }
+function modeDesc(m) {
+  if (m === "touchpad") return "Seperti touchpad laptop: geser 1 jari untuk kursor, plus gestur 3–4 jari.";
+  if (m === "mouse") return "Geser 1 jari untuk kursor. Ketuk 3 jari membuka " + startName() + ".";
+  return "Ketuk langsung di titik yang mau diklik.";
+}
+// Gestur 1–2 jari, sama di mode Touchpad dan Mouse (keduanya menggeser kursor).
+const CURSOR_GESTURES = [
+  ["Geser 1 jari", "Gerakkan kursor"],
+  ["Ketuk", "Klik kiri"],
+  ["Ketuk 2 kali", "Klik ganda"],
+  ["Ketuk 2 kali, tahan, geser", "Seret (drag)"],
+  ["Ketuk 2 jari / tekan lama", "Klik kanan"],
+  ["Geser 2 jari", "Scroll"],
+  ["Cubit", "Zoom tampilan di HP; kursor tetap di tengah, tampilan yang ikut bergeser"],
+];
+// "START" diganti Activities atau Menu Start, mengikuti OS yang di-remote.
 const GESTURES = {
-  mouse: [
-    ["Geser 1 jari", "Gerakkan kursor"],
-    ["Ketuk", "Klik kiri"],
-    ["Ketuk 2 kali", "Klik ganda"],
-    ["Ketuk 2 kali, tahan, geser", "Seret (drag)"],
-    ["Tekan lama / ketuk 2 jari", "Klik kanan"],
-    ["Geser 2 jari", "Scroll"],
-    ["Cubit", "Zoom di kursor; kursor tetap di tengah, tampilan yang ikut bergeser"],
-    ["Ketuk 3 jari", "START"],
-  ],
+  touchpad: CURSOR_GESTURES, // ditambah gestur 3 & 4 jari dari swipeGestures()
+  mouse: CURSOR_GESTURES.concat([["Ketuk 3 jari", "START"]]),
   touch: [
     ["Ketuk", "Klik kiri di titik itu"],
     ["Tekan lama / ketuk 2 jari", "Klik kanan"],
@@ -569,14 +799,38 @@ const GESTURES = {
     ["Ketuk 3 jari", "START"],
   ],
 };
+// Gestur 3 & 4 jari mode Touchpad; aksinya mengikuti OS yang di-remote.
+function swipeGestures() {
+  const w = isWin();
+  return [
+    ["Ketuk 3 jari", "Klik tengah"],
+    ["Geser 3 jari ke atas", w ? "Task View (semua jendela)" : "Activities"],
+    ["Geser 3 jari ke bawah", w ? "Tampilkan desktop" : "Tutup Activities, atau tampilkan desktop"],
+    ["Geser 3 jari ke kiri / kanan", w ? "Ganti aplikasi" : "Pindah workspace"],
+    ["Geser 4 jari ke kiri / kanan", w ? "Pindah desktop virtual" : "Ganti jendela"],
+  ];
+}
+function gestureRows() {
+  const rows = mode === "touchpad" ? GESTURES.touchpad.concat(swipeGestures()) : GESTURES[mode];
+  return rows.map(([g, a]) => [g, a === "START" ? startName() : a]);
+}
+// Tombol mode di bar bawah membuka pilihan tiga mode ini.
+function buildMode(body) {
+  body.append(el("div", { class: "opts" },
+    ...MODE_IDS.map((m) => option(modeName(m), modeDesc(m), mode === m, () => { setMode(m); closeSheet(); }))),
+    el("div", { class: "row" }, el("button", { type: "button", onclick: () => openSheet("help") }, "Lihat gestur")));
+}
 function buildHelp(body) {
-  body.append(el("div", { class: "opts two" },
-    option("Mode Mouse", "Seperti touchpad laptop; paling presisi.", mode === "mouse", () => { setMode("mouse"); openSheet("help"); }),
-    option("Mode Sentuh", "Ketuk langsung di layar.", mode === "touch", () => { setMode("touch"); openSheet("help"); })));
+  body.append(el("div", { class: "opts three" },
+    ...MODE_IDS.map((m) => option(modeName(m), "", mode === m, () => { setMode(m); openSheet("help"); }))),
+    el("p", { class: "note", text: modeDesc(mode) }));
   const table = el("table", { class: "gest" });
-  for (const [g, a] of GESTURES[mode]) table.append(el("tr", {}, el("td", { text: g }), el("td", { text: a === "START" ? startName() : a })));
+  for (const [g, a] of gestureRows()) table.append(el("tr", {}, el("td", { text: g }), el("td", { text: a })));
   body.append(el("h3", { text: "Gestur" }), table);
-  if (mode === "mouse") {
+  if (mode === "touchpad") {
+    body.append(el("p", { class: "note", text: "Kalau HP ikut mengambil screenshot saat menggeser tiga jari, matikan gestur screenshot tiga jari di pengaturan HP, atau pakai mode Mouse." }));
+  }
+  if (cursorMode()) {
     const val = el("span", { text: sens.toFixed(1) + "×" });
     const range = el("input", { type: "range", min: "0.4", max: "3", step: "0.1", value: String(sens), "aria-label": "Kecepatan kursor" });
     range.oninput = () => { sens = Number(range.value); val.textContent = sens.toFixed(1) + "×"; pref.set("sens", String(sens)); };
@@ -592,12 +846,14 @@ const SHEETS = {
   text: { title: "Kirim teks", build: buildText },
   menu: { title: "Menu", build: buildMenu },
   help: { title: "Bantuan gestur", build: buildHelp },
+  mode: { title: "Mode kontrol", build: buildMode },
+  https: { title: "Mic butuh HTTPS", build: buildHttps },
 };
 
 // ---------- geometri & zoom ----------
 let view = { s: 1, x: 0, y: 0 };   // transformasi video: geser (px) lalu skala
 let viewMode = "fit";              // desktop: fit | native (1:1)
-const vc = { x: 0.5, y: 0.5 };     // posisi kursor mode Mouse (0..1 di layar Ubuntu)
+const vc = { x: 0.5, y: 0.5 };     // posisi kursor mode Touchpad/Mouse (0..1 di layar remote)
 
 // Posisi gambar di layar (setelah zoom), memperhitungkan letterbox object-fit: contain.
 function contentBox() {
@@ -664,7 +920,7 @@ function panToPointer(cx, cy) {
   view.y = -f.y * s - clamp01((cy - r.top) / r.height) * Math.max(0, f.h * s - f.H);
   clampView(); applyView();
 }
-// Mode Mouse saat zoom: kursor dikunci di tengah layar, jadi tampilannya yang
+// Mode Touchpad/Mouse saat zoom: kursor dikunci di tengah layar, jadi tampilannya yang
 // bergeser mengikuti kursor. Kalau tampilan sudah mentok di tepi layar Ubuntu,
 // clampView menahannya, dan baru kursornya yang bergerak ke arah tepi.
 function centerOnCursor() {
@@ -674,7 +930,7 @@ function centerOnCursor() {
   clampView(); applyView();
 }
 window.addEventListener("resize", () => {
-  if (touchUI && mode === "mouse" && view.s > 1) centerOnCursor(); else { clampView(); applyView(); }
+  if (touchUI && cursorMode() && view.s > 1) centerOnCursor(); else { clampView(); applyView(); }
 });
 
 // ---------- kirim input ----------
@@ -695,8 +951,12 @@ function setButton(b, down) {
   else if (!pressedButtons.delete(b)) return;
   send({ t: "b", b, d: down });
 }
-function click(b) { setButton(b, true); setButton(b, false); }
-function tapKey(code) { send({ t: "k", c: code, d: true }); send({ t: "k", c: code, d: false }); }
+// GNOME membuka dan menutup Activities dengan tombol yang sama (Super). Geser
+// tiga jari ke atas mengingat bahwa Activities terbuka, supaya geser ke bawah
+// menutupnya, bukan menampilkan desktop. Klik atau tombol lain melupakannya.
+let overviewOpen = false;
+function click(b) { overviewOpen = false; setButton(b, true); setButton(b, false); }
+function tapKey(code) { overviewOpen = false; send({ t: "k", c: code, d: true }); send({ t: "k", c: code, d: false }); }
 function sendCombo(codes) {
   for (const c of codes) send({ t: "k", c, d: true });
   for (const c of [...codes].reverse()) send({ t: "k", c, d: false });
@@ -816,9 +1076,11 @@ stage.addEventListener("blur", () => { releaseAll(); $("kbd").textContent = "Key
 window.addEventListener("blur", releaseAll);
 
 // ---------- sentuh (HP/tablet) ----------
-// Pola gestur mengikuti klien remote desktop di HP (RustDesk/AnyDesk): mode
-// Mouse = touchpad, mode Sentuh = ketuk langsung. Scroll memakai dua jari
-// karena geser tiga jari sering dipakai OS HP (mis. screenshot di HyperOS).
+// Pola gestur mengikuti touchpad laptop dan klien remote desktop di HP
+// (RustDesk/AnyDesk): mode Touchpad dan Mouse = kursor digeser, mode Sentuh =
+// ketuk langsung. Scroll memakai dua jari. Mode Touchpad menambah gestur tiga
+// dan empat jari (Activities/Task View, desktop, workspace, ganti aplikasi)
+// seperti di laptop; di mode Mouse dan Sentuh, ketuk tiga jari = Activities/Start.
 const touches = new Map(); // pointerId -> {x, y}
 let g = null;              // gestur yang sedang berjalan
 let lastTap = { t: 0, x: 0, y: 0 };
@@ -833,7 +1095,7 @@ function touchSpread() {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 function cursorNow() { moveNow({ x: vc.x, y: vc.y }); }
-// Gerakan jari -> kursor (mode Mouse), dengan akselerasi seperti touchpad.
+// Gerakan jari -> kursor (mode Touchpad/Mouse), dengan akselerasi seperti touchpad.
 function moveCursorBy(dx, dy, dt) {
   const b = contentBox();
   if (!b) return;
@@ -846,7 +1108,7 @@ function moveCursorBy(dx, dy, dt) {
 }
 
 function startOne(e, now) {
-  const second = mode === "mouse" && now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40;
+  const second = cursorMode() && now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 40;
   g = { kind: "one", t0: now, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, lt: now,
     moved: false, held: false, done: false, timer: 0 };
   if (mode === "touch") {
@@ -895,7 +1157,7 @@ function finishOne(e, now, cancel) {
     setButton(0, false);
     lastTap.t = 0;
   } else if (!g.moved && !g.done && !cancel && now - g.t0 < 450) {
-    if (mode === "mouse") cursorNow();
+    if (cursorMode()) cursorNow();
     withMods(() => click(0));
     lastTap = { t: now, x: e.clientX, y: e.clientY };
   }
@@ -911,8 +1173,8 @@ function moveTwo() {
   if (g.mode === "zoom") {
     view.s = Math.min(5, Math.max(1, g.s0 * d / g.d0));
     viewMode = "fit";
-    if (mode === "mouse") {
-      centerOnCursor(); // mode Mouse: zoom berpusat di kursor, kursor tetap di tengah layar
+    if (cursorMode()) {
+      centerOnCursor(); // mode Touchpad/Mouse: zoom berpusat di kursor, kursor tetap di tengah layar
     } else {
       // mode Sentuh: titik konten yang awalnya di bawah pusat dua jari tetap di bawah jari
       const r = stage.getBoundingClientRect();
@@ -931,12 +1193,79 @@ function moveTwo() {
 }
 function finishTwo(now, cancel) {
   if (!g.mode && !cancel && now - g.t0 < 300) { // ketuk dua jari = klik kanan
-    if (mode === "mouse") cursorNow();
+    if (cursorMode()) cursorNow();
     else { const p = videoPoint({ clientX: g.c0.x, clientY: g.c0.y }); if (p) moveNow(p); }
     withMods(() => click(2));
   } else if (g.mode === "scroll") {
     endScroll();
   }
+}
+
+// ---------- gestur 3 & 4 jari (seperti touchpad laptop) ----------
+// Aksinya mengikuti bawaan touchpad di OS yang di-remote. Arah mengikuti
+// gerakan konten: geser ke kiri = berikutnya, ke kanan = sebelumnya.
+const SWIPES = {
+  linux: {
+    "3up": ["Activities", ["MetaLeft"]],
+    "3down": ["Tampilkan desktop", ["MetaLeft", "KeyD"]],
+    "3left": ["Workspace berikutnya", ["MetaLeft", "PageDown"]],
+    "3right": ["Workspace sebelumnya", ["MetaLeft", "PageUp"]],
+    "4left": ["Jendela berikutnya", ["AltLeft", "Tab"]],
+    "4right": ["Jendela sebelumnya", ["AltLeft", "ShiftLeft", "Tab"]],
+  },
+  windows: {
+    "3up": ["Task View", ["MetaLeft", "Tab"]],
+    "3down": ["Tampilkan desktop", ["MetaLeft", "KeyD"]],
+    "3left": ["Aplikasi berikutnya", ["AltLeft", "Tab"]],
+    "3right": ["Aplikasi sebelumnya", ["AltLeft", "ShiftLeft", "Tab"]],
+    "4left": ["Desktop berikutnya", ["ControlLeft", "MetaLeft", "ArrowRight"]],
+    "4right": ["Desktop sebelumnya", ["ControlLeft", "MetaLeft", "ArrowLeft"]],
+  },
+};
+function swipe(n, dir) {
+  const os = isWin() ? "windows" : "linux";
+  if (os === "linux" && dir === "down" && overviewOpen) {
+    overviewOpen = false;
+    sendCombo(["MetaLeft"]);
+    toast("Tutup Activities");
+    return;
+  }
+  const [label, codes] = SWIPES[os][Math.min(n, 4) + dir] || SWIPES[os]["3" + dir]; // 4 jari atas/bawah = 3 jari
+  sendCombo(codes);
+  overviewOpen = os === "linux" && dir === "up" ? !overviewOpen : false;
+  toast(label);
+}
+function startMulti(now) {
+  if (g && g.kind === "two" && g.mode === "scroll") endScroll();
+  if (g && g.kind === "multi") {
+    if (!g.fired) { g.n = Math.min(4, touches.size); g.c0 = touchCenter(); } // jari keempat menyusul
+    return;
+  }
+  cancelOne();
+  g = { kind: "multi", n: Math.min(4, touches.size), t0: now, c0: touchCenter(), moved: false, fired: false };
+}
+function moveMulti() {
+  if (g.fired || touches.size < 3) return;
+  const c = touchCenter(), dx = c.x - g.c0.x, dy = c.y - g.c0.y, dist = Math.hypot(dx, dy);
+  if (dist > 25) g.moved = true;
+  if (mode !== "touchpad") return; // gestur geser 3–4 jari hanya di mode Touchpad
+  const r = stage.getBoundingClientRect();
+  if (dist < Math.max(50, Math.min(r.width, r.height) * 0.12)) return;
+  g.fired = true; // satu gestur = satu aksi, seperti di laptop
+  swipe(g.n, Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? "left" : "right") : (dy < 0 ? "up" : "down"));
+}
+function finishMulti(now, cancel) {
+  if (g.moved || g.fired || cancel || now - g.t0 >= 450) return;
+  if (mode !== "touchpad") { // Mouse & Sentuh: ketuk tiga jari = Activities / Menu Start
+    sendCombo(["MetaLeft"]);
+    overviewOpen = !isWin() && !overviewOpen;
+    toast(startName());
+    return;
+  }
+  if (g.n !== 3) return;
+  cursorNow(); // Touchpad: ketuk tiga jari = klik tengah di kursor
+  withMods(() => click(1));
+  toast("Klik tengah");
 }
 
 stage.addEventListener("pointerdown", (e) => {
@@ -951,9 +1280,8 @@ stage.addEventListener("pointerdown", (e) => {
     cancelOne();
     const c = touchCenter();
     g = { kind: "two", t0: now, c0: c, last: c, d0: touchSpread(), s0: view.s, vx0: view.x, vy0: view.y, mode: null };
-  } else if (touches.size === 3) {
-    if (g && g.kind === "two" && g.mode === "scroll") endScroll();
-    g = { kind: "three", t0: now, c0: touchCenter(), moved: false };
+  } else {
+    startMulti(now);
   }
 });
 stage.addEventListener("pointermove", (e) => {
@@ -964,10 +1292,7 @@ stage.addEventListener("pointermove", (e) => {
   const now = performance.now();
   if (g.kind === "one") moveOne(e, now);
   else if (g.kind === "two") moveTwo();
-  else if (g.kind === "three") {
-    const c = touchCenter();
-    if (Math.hypot(c.x - g.c0.x, c.y - g.c0.y) > 25) g.moved = true;
-  }
+  else if (g.kind === "multi") moveMulti();
 });
 function endTouch(e) {
   if (e.pointerType !== "touch" || !touches.has(e.pointerId)) return;
@@ -976,10 +1301,7 @@ function endTouch(e) {
   const now = performance.now(), cancel = e.type === "pointercancel";
   if (g && g.kind === "one") { finishOne(e, now, cancel); g = { kind: "done" }; }
   else if (g && g.kind === "two") { finishTwo(now, cancel); g = { kind: "done" }; }
-  else if (g && g.kind === "three") {
-    if (!g.moved && !cancel && now - g.t0 < 450) { sendCombo(["MetaLeft"]); toast(startName()); }
-    g = { kind: "done" };
-  }
+  else if (g && g.kind === "multi") { finishMulti(now, cancel); g = { kind: "done" }; }
   if (touches.size === 0) g = null; // gestur baru dimulai setelah semua jari terangkat
 }
 stage.addEventListener("pointerup", endTouch);
@@ -1053,14 +1375,14 @@ function setMode(m) {
   mode = m;
   pref.set("mode", m);
   renderMode();
-  toast(m === "mouse" ? "Mode Mouse (touchpad)" : "Mode Sentuh");
+  toast("Mode " + modeName(m));
 }
 function renderMode() {
-  $("mode").textContent = mode === "mouse" ? "Mouse" : "Sentuh";
-  $("mode").title = "Mode kontrol: ketuk untuk ganti";
-  if (mode === "mouse" && view.s > 1) centerOnCursor();
+  $("mode").textContent = modeName(mode);
+  $("mode").title = "Mode kontrol: ketuk untuk memilih Touchpad, Mouse, atau Sentuh";
+  if (cursorMode() && view.s > 1) centerOnCursor();
 }
-$("mode").onclick = () => setMode(mode === "mouse" ? "touch" : "mouse");
+$("mode").onclick = () => openSheet("mode");
 $("kb").onclick = () => {
   if (document.activeElement === ime) { ime.blur(); return; }
   resetIme();
@@ -1070,6 +1392,8 @@ $("kb").onclick = () => {
 $("keysbtn").onclick = () => showKeys($("keys").hidden);
 $("reconnect").onclick = () => connect();
 $("logout").onclick = logout;
+$("audio").onclick = () => setAudio(!av.audio.want);
+$("mic").onclick = () => setMic(!av.mic.want);
 async function toggleFullscreen() {
   if (document.fullscreenElement) { await document.exitFullscreen(); return; }
   try { await $("app").requestFullscreen(); } catch (_) { toast("Layar penuh tidak didukung browser ini"); return; }
@@ -1089,6 +1413,7 @@ window.addEventListener("pagehide", () => { clearTimeout(retryTimer); teardown()
 $("stats").hidden = !showStats;
 if (touchUI) { buildKeys(); renderMods(); renderMode(); }
 applyOS();
+renderAV();
 connect();
 </script>
 </body>
