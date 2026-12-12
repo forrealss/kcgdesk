@@ -1,17 +1,91 @@
 # kcgdesk
 
-Remote desktop sederhana untuk **Ubuntu GNOME di Wayland** dan **Windows 10/11**. Di Ubuntu, kcgdesk lewat jalur resmi (xdg-desktop-portal + PipeWire), jadi tidak diblokir dan tidak perlu mematikan Wayland. Di Windows, kcgdesk berupa aplikasi tray dengan installer `.exe` (lihat [Versi Windows](#versi-windows)). Viewer-nya cukup browser (WebRTC).
+Remote desktop sederhana untuk **Ubuntu GNOME di Wayland** dan **Windows 10/11**. Di Ubuntu, kcgdesk lewat jalur resmi (xdg-desktop-portal + PipeWire), jadi tidak diblokir dan tidak perlu mematikan Wayland. Di Windows, kcgdesk berupa aplikasi tray dengan installer `.exe` (lihat [Versi Windows](#versi-windows)). Viewer-nya cukup browser (WebRTC), jadi di HP tidak perlu memasang aplikasi kcgdesk.
+
+<p align="center">
+  <img src="docs/img/viewer-hp-landscape.png" width="720" alt="Layar laptop Ubuntu tampil di browser HP lewat kcgdesk, dengan tombol Mouse, Keyboard, Tombol, Pintasan, dan Menu di bawahnya">
+</p>
 
 ## Download
 
 Unduh versi terbaru di halaman [Releases](https://github.com/rescom-software/kcgdesk/releases/latest):
 
-| Untuk | File | Cara pasang |
+| Untuk | File | Detail |
 |---|---|---|
-| Ubuntu (GNOME, Wayland), 64-bit | `kcgdesk_<versi>_amd64.deb` | [Pasang di Ubuntu](#pasang-di-ubuntu-paket-deb) |
+| Ubuntu (GNOME, Wayland), 64-bit | `kcgdesk_<versi>_amd64.deb` | [Paket .deb](#pasang-di-ubuntu-paket-deb) |
 | Windows 10/11, 64-bit | `kcgdesk-setup-<versi>.exe` | [Versi Windows](#versi-windows) |
 
-Di kedua sistem, pasang juga [Tailscale](https://tailscale.com/download) dan login dengan akun yang sama dengan HP. Kalau repositori ini privat, halaman Releases hanya bisa dibuka akun GitHub yang punya akses ke repositori.
+Langkah dari pasang sampai bisa dipakai dari HP ada di [Cara setup](#cara-setup). Kalau repositori ini privat, halaman Releases hanya bisa dibuka akun GitHub yang punya akses ke repositori.
+
+## Cara setup
+
+Butuh: laptop Ubuntu (GNOME, Wayland) atau PC Windows 10/11, HP dengan Chrome, dan akun [Tailscale](https://tailscale.com) (gratis untuk pemakaian pribadi). Setup ini cukup sekali.
+
+### 1. Sambungkan laptop dan HP lewat Tailscale
+
+Tailscale menghubungkan laptop dan HP dalam jaringan pribadi, jadi kcgdesk bisa dibuka dari mana saja tanpa membuka port ke internet.
+
+- **Laptop Ubuntu**: pasang Tailscale (perintahnya ada di [Akses dari luar rumah](#akses-dari-luar-rumah-tailscale-cara-yang-dipakai)), lalu jalankan `sudo tailscale up` dan login.
+- **PC Windows**: unduh dari [tailscale.com/download](https://tailscale.com/download), pasang, lalu login.
+- **HP**: pasang aplikasi Tailscale dari Play Store atau App Store, login dengan **akun yang sama**, lalu izinkan koneksi VPN.
+
+Supaya laptop atau PC tidak keluar sendiri dari Tailscale setiap 180 hari: buka admin console Tailscale → **Machines** → laptop/PC itu → **Disable key expiry**.
+
+### 2. Pasang kcgdesk
+
+Unduh file untuk sistemmu di bagian [Download](#download).
+
+- **Ubuntu**: dependensinya (GStreamer, portal GNOME, GTK4/libadwaita, PipeWire) ikut terpasang.
+
+  ```bash
+  sudo apt install ./kcgdesk_0.1.0_amd64.deb
+  ```
+
+- **Windows**: jalankan `kcgdesk-setup-0.1.0.exe`. Installer belum bertanda tangan digital, jadi SmartScreen bisa menampilkan *"Windows protected your PC"*: klik **More info → Run anyway**, lalu izinkan akses admin.
+
+### 3. Atur password dan nyalakan
+
+**Ubuntu**: buka aplikasi **kcgdesk** dari menu aplikasi.
+
+1. Di bagian **Keamanan**, klik **Atur…**, lalu buat password (minimal 8 karakter).
+2. Nyalakan **kcgdesk aktif**. Saat pertama kali, GNOME menampilkan dialog izin: aktifkan **Allow Remote Interaction**, lalu klik **Share**.
+3. Nyalakan **Nyalakan otomatis** supaya kcgdesk menyala setiap kali login.
+
+**Windows**: di halaman terakhir installer, biarkan **Jalankan kcgdesk sekarang** tercentang. Panel pengaturan terbuka di browser: klik **Atur password**, isi dua kali, lalu **Simpan**. Panel ini bisa dibuka lagi dengan klik ikon kcgdesk di system tray.
+
+Setelah kcgdesk menyala, alamat dan QR untuk HP muncul di aplikasi (Ubuntu) atau panel (Windows).
+
+<p align="center">
+  <img src="docs/img/app-ubuntu.png" width="303" alt="Aplikasi kcgdesk di Ubuntu: saklar kcgdesk aktif dan Nyalakan otomatis, alamat, QR, dan password">
+  <img src="docs/img/app-windows.png" width="391" alt="Panel pengaturan kcgdesk di Windows: saklar, alamat untuk HP, QR, dan password">
+</p>
+<p align="center"><em>Kiri: aplikasi kcgdesk di Ubuntu. Kanan: panel pengaturan di Windows. Alamat dan QR di gambar hanya contoh.</em></p>
+
+### 4. Buka dari HP
+
+1. Pastikan Tailscale di HP berstatus **Connected**.
+2. Scan QR tadi dengan kamera HP dan buka alamatnya di **Chrome**, atau ketik alamatnya (`http://100.x.y.z:8090/`).
+3. Masukkan password, lalu **Masuk**. Centang **Ingat di perangkat ini** hanya di HP pribadi.
+4. Layar laptop atau PC muncul. Tombol paling kiri di bar bawah memilih mode kontrol (Touchpad, Mouse, atau Sentuh), lihat [Kontrol](#kontrol). Putar HP ke landscape supaya gambarnya lebih besar.
+
+<p align="center">
+  <img src="docs/img/viewer-hp.png" width="760" alt="Tiga layar HP: halaman masukkan password, layar laptop tampil di HP, dan Menu berisi suara, mic, dan kualitas gambar">
+</p>
+<p align="center"><em>Masuk dengan password → layar laptop di HP → Menu (suara, mic, kualitas gambar).</em></p>
+
+Simpan alamatnya sebagai bookmark supaya lain kali tinggal dibuka. Viewer yang sama juga bisa dibuka dari browser laptop atau PC lain yang tersambung ke Tailscale (Chrome atau Edge). Di sana, menunya ada di bar atas.
+
+<p align="center">
+  <img src="docs/img/viewer-pc.png" width="760" alt="Viewer kcgdesk di browser laptop: bar atas berisi Kualitas, Tampilan, Pintasan, Kirim teks, Layar penuh, Sambung ulang, suara, mic, dan Keluar">
+</p>
+
+### 5. Suara dan mic (opsional, Ubuntu)
+
+- **Suara laptop**: ketuk ikon speaker di bar atas viewer.
+- **Mic HP**: mic butuh HTTPS. Ketuk ikon mic, lalu **Buka lewat HTTPS**. Browser memperingatkan bahwa sertifikatnya tidak dikenal (wajar, lihat [Keamanan](#keamanan)): pilih **Lanjutan → Lanjutkan ke situs**, masukkan password lagi, ketuk ikon mic, lalu izinkan mikrofon.
+- Di laptop, pilih **Mic HP (kcgdesk)** sebagai mic di aplikasi yang dipakai (Meet, Zoom, dan lainnya).
+
+Penjelasan lengkapnya ada di [Suara dan mic](#suara-dan-mic).
 
 ## Cara kerja
 
@@ -64,18 +138,7 @@ Windows (aplikasi tray "kcgdesk.exe", jalan sebagai pengguna yang login)
 
 ## Pasang di Ubuntu (paket .deb)
 
-1. Pasang paketnya. Dependensinya (GStreamer, portal GNOME, GTK4/libadwaita) ikut terpasang:
-
-   ```bash
-   sudo apt install ./kcgdesk_0.1.0_amd64.deb
-   ```
-
-2. Pasang [Tailscale](https://tailscale.com/download/linux), jalankan `sudo tailscale up`, lalu login dengan akun yang sama dengan HP.
-3. Buka aplikasi **kcgdesk** dari menu aplikasi:
-   - **Atur password** (minimal 8 karakter).
-   - Nyalakan **kcgdesk aktif**. Saat pertama kali, GNOME menampilkan dialog izin: aktifkan **Allow Remote Interaction**, lalu klik **Share**.
-   - Nyalakan **Nyalakan otomatis** supaya kcgdesk menyala setiap kali login.
-4. Scan QR di aplikasi itu dengan HP, lalu masukkan password.
+Langkah pemasangan dan pengaturannya ada di [Cara setup](#cara-setup). Bagian ini berisi detail paketnya.
 
 Isi paket:
 
@@ -177,6 +240,11 @@ Pola kontrolnya diadaptasi dari klien remote desktop seperti RustDesk dan AnyDes
 
 **HP / tablet:** ada tiga mode. Ketuk tombol paling kiri di bar bawah untuk memilih.
 
+<p align="center">
+  <img src="docs/img/viewer-hp-kontrol.png" width="520" alt="Dua layar HP: pilihan Mode kontrol (Touchpad, Mouse, Sentuh) dan baris tombol Ctrl, Alt, Shift, Super, Esc, Tab">
+</p>
+<p align="center"><em>Kiri: memilih mode kontrol. Kanan: baris tombol dari <b>Tombol</b> (Ctrl, Alt, Shift, Super, Esc, Tab, panah, F1–F12).</em></p>
+
 | Gestur | Mode **Touchpad** (seperti touchpad laptop) | Mode **Mouse** (default) | Mode **Sentuh** |
 |---|---|---|---|
 | Geser 1 jari | Gerakkan kursor | Gerakkan kursor | Seret (drag) |
@@ -235,7 +303,7 @@ Dua tombol di bar atas viewer, di sebelah **Keluar** (juga ada di **Menu → Sua
 
 ## Aplikasi kcgdesk di laptop
 
-Panel kontrol kecil (GTK4 + libadwaita, Python bawaan sistem) untuk mengatur kcgdesk tanpa terminal:
+Panel kontrol kecil (GTK4 + libadwaita, Python bawaan sistem) untuk mengatur kcgdesk tanpa terminal (gambarnya ada di [Cara setup](#3-atur-password-dan-nyalakan)):
 
 | Bagian | Fungsi |
 |---|---|
@@ -306,10 +374,7 @@ kcgdesk untuk Windows 10/11 (64-bit) berupa **aplikasi di system tray** dengan i
 
 ### Pasang
 
-1. Jalankan `kcgdesk-setup-0.1.0.exe` di PC Windows. Installer belum bertanda tangan digital, jadi Windows SmartScreen bisa menampilkan *"Windows protected your PC"*: klik **More info** → **Run anyway**. Installer meminta izin admin untuk memasang ke `C:\Program Files\kcgdesk` dan membuat aturan firewall.
-2. Pasang [Tailscale](https://tailscale.com/download) di PC itu dan login dengan **akun yang sama** dengan HP.
-3. Di halaman terakhir installer, biarkan **Jalankan kcgdesk sekarang** tercentang. Panel pengaturan terbuka di browser: **atur password** (minimal 8 karakter).
-4. Scan QR di panel dengan HP, lalu masukkan password.
+Langkahnya ada di [Cara setup](#cara-setup). Installer meminta izin admin untuk memasang ke `C:\Program Files\kcgdesk` dan membuat aturan firewall.
 
 ### Pemakaian
 
@@ -366,7 +431,7 @@ Tailscale menghubungkan laptop dan HP dalam satu jaringan pribadi terenkripsi (W
    ```
 
 2. **HP**: pasang aplikasi Tailscale, login dengan **akun yang sama**, lalu izinkan koneksi VPN.
-3. **Kunci kcgdesk ke Tailscale saja.** Ubah `ExecStart` di `~/.config/systemd/user/kcgdesk.service` menjadi:
+3. **Kunci kcgdesk ke Tailscale saja.** Paket .deb dan versi Windows sudah begini, jadi langkah ini hanya untuk kcgdesk yang dijalankan dari source. Ubah `ExecStart` di `~/.config/systemd/user/kcgdesk.service` menjadi:
 
    ```ini
    ExecStart=%h/Documents/kerja/upylon/desk/kcgdesk -addr tailscale:8090
