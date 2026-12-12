@@ -6,8 +6,9 @@ package main
 // 0x16 = awal handshake TLS, selain itu HTTP biasa.
 //
 // Sertifikatnya dibuat sendiri (self-signed) dan disimpan di folder config
-// kcgdesk, jadi browser menampilkan peringatan sekali; setelah disetujui,
-// halaman dianggap aman dan mic bisa dipakai.
+// kcgdesk, jadi browser menampilkan peringatan; setelah disetujui, halaman
+// dianggap aman dan mic bisa dipakai. Chrome hanya mengingat persetujuan itu
+// seminggu, jadi peringatannya muncul lagi sesekali.
 
 import (
 	"crypto/ecdsa"

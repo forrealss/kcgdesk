@@ -226,7 +226,8 @@ Dua tombol di bar atas viewer, di sebelah **Keluar** (juga ada di **Menu → Sua
 | **Mic** (ikon mic) | Mic HP jadi mic di laptop bernama **Mic HP (kcgdesk)**. Pilih mic itu di aplikasinya (Meet, Zoom, Discord, perekam suara) atau di Settings → Sound → Input. Mic selalu mati setiap halaman viewer dibuka. Hanya satu HP yang didengar: HP yang terakhir menyalakan Mic mengambil alih. |
 
 - **Mic butuh HTTPS** (aturan browser). kcgdesk melayani HTTP dan HTTPS di port yang sama, jadi cukup ganti awalan alamatnya: `https://<ip-tailscale>:8090/`. Kalau Mic diketuk di halaman HTTP, viewer menjelaskan ini dan menyediakan tombol **Buka lewat HTTPS**.
-- Sertifikat HTTPS-nya dibuat sendiri oleh kcgdesk (`~/.config/kcgdesk/tls-cert.pem`), jadi saat pertama dibuka browser memperingatkan bahwa sertifikatnya tidak dikenal: pilih **Lanjutan → Lanjutkan ke situs**. Bagi browser, alamat HTTPS itu situs lain, jadi password perlu dimasukkan sekali lagi di sana. Sertifikat diganti otomatis kalau alamat laptop berubah atau masa berlakunya hampir habis, dan peringatannya muncul sekali lagi.
+- Sertifikat HTTPS-nya dibuat sendiri oleh kcgdesk (`~/.config/kcgdesk/tls-cert.pem`), jadi browser memperingatkan bahwa sertifikatnya tidak dikenal: pilih **Lanjutan → Lanjutkan ke situs**. Bagi browser, alamat HTTPS itu situs lain, jadi password perlu dimasukkan sekali lagi di sana.
+- Peringatan itu muncul lagi sesekali, dan itu wajar: Chrome hanya mengingat pilihan **Lanjutkan ke situs** selama seminggu, dan sertifikat diganti otomatis kalau alamat laptop berubah atau masa berlakunya hampir habis. Kapan aman dilanjutkan ada di [Keamanan](#keamanan).
 - "Mic HP (kcgdesk)" tidak pernah dipilih otomatis jadi mic utama laptop. Saat HP tidak mengirim suara, isinya hening. Mic virtual ini menyesuaikan diri dengan jam HP, jadi suaranya tidak putus-putus walau dipakai lama.
 - Kalau Suara dan Mic nyala bersamaan, pakai earphone di HP supaya suara laptop tidak masuk lagi ke mic (gema).
 - Kalau browser menahan suara (aturan autoplay), muncul pesan **Ketuk layar untuk menyalakan suara**.
@@ -452,7 +453,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dis
 - Token dikirim di fragmen URL (`#`) dan header `Authorization`, jadi tidak tercatat di log server. Password tidak pernah ditulis ke URL.
 - Video, suara, mic, dan input WebRTC terenkripsi (DTLS/SRTP). Di LAN, halaman dan signaling memakai **HTTP biasa**, atau HTTPS dengan sertifikat buatan kcgdesk (wajib untuk mic HP). Dari internet, selalu lewat **Tailscale** (seluruh lalu lintas terenkripsi WireGuard) atau **kcgdesk-relay dengan HTTPS**. Jangan membuka port 8090 laptop ke publik.
 - Lewat Tailscale, semua perangkat di tailnet-mu bisa menjangkau port 8090; token tetap wajib. Kalau tailnet dipakai bersama orang lain, batasi lewat ACL Tailscale.
-- Peringatan sertifikat HTTPS wajar saat pertama kali dan setelah sertifikat diganti (lihat [Suara dan mic](#suara-dan-mic)). Kalau peringatan muncul lagi padahal alamat laptop tidak berubah, jangan dilanjutkan.
+- Peringatan sertifikat HTTPS berarti sertifikatnya tidak diterbitkan lembaga sertifikat, bukan berarti enkripsinya lemah, dan peringatan itu muncul lagi sesekali (lihat [Suara dan mic](#suara-dan-mic)). Lewat Tailscale, aman dilanjutkan selama Tailscale di HP sedang tersambung dan alamatnya alamat Tailscale laptop (diawali `100.`, sama dengan di QR): Tailscale yang menjamin alamat itu memang laptopmu.
+- Tanpa Tailscale (di LAN), peringatan yang sama juga muncul kalau ada perangkat lain yang menyamar jadi laptopmu, jadi lanjutkan hanya di jaringan yang kamu percaya.
 - Suara laptop hanya dikirim ke HP yang menyalakan Suara, dan mic HP hanya terbuka selama tombol Mic nyala. Aplikasi kcgdesk di laptop menampilkan keduanya saat sedang dipakai.
 
 ## Batasan saat ini

@@ -430,8 +430,9 @@ function buildHttps(body) {
   const tokenMode = new URLSearchParams(location.hash.slice(1)).has("token");
   body.append(
     el("p", { text: "Browser hanya mengizinkan mic di halaman aman (HTTPS). Buka kcgdesk lewat alamat yang sama dengan awalan https://." }),
-    el("p", { class: "note", text: "Pertama kali, browser memperingatkan bahwa sertifikatnya tidak dikenal, karena dibuat sendiri oleh kcgdesk di " +
-      deviceName() + ". Pilih Lanjutan, lalu Lanjutkan ke situs." + (tokenMode ? "" : " Password perlu dimasukkan sekali lagi di sana.") }),
+    el("p", { class: "note", text: "Browser akan memperingatkan bahwa sertifikatnya tidak dikenal, karena dibuat sendiri oleh kcgdesk di " +
+      deviceName() + ". Peringatan itu wajar dan bisa muncul lagi sesekali: pilih Lanjutan, lalu Lanjutkan ke situs." +
+      (tokenMode ? "" : " Password perlu dimasukkan sekali lagi di sana.") }),
     el("div", { class: "row" }, el("button", { type: "button", class: "primary", onclick: () => { location.href = url; } }, "Buka lewat HTTPS")));
 }
 
