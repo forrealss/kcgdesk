@@ -34,11 +34,13 @@ type server struct {
 	acap      *audioCapturer                // suara komputer ke viewer (audio.go); nil = tidak tersedia
 	mic       *micRouter                    // mic HP ke mic virtual komputer; nil = tidak tersedia
 	onAV      func(listeners int, mic bool) // Suara/Mic dinyalakan atau dimatikan; boleh nil
+	clip      clipboardBackend              // clipboard komputer (clipboard.go); nil = tidak tersedia
 
-	mu      sync.Mutex
-	peers   map[string]*webrtc.PeerConnection // id viewer -> koneksi, untuk bye
-	logouts map[string]bool                   // viewer yang menekan Keluar
-	chans   map[string]*webrtc.DataChannel    // id viewer -> data channel "input", untuk kabar Suara/Mic
+	mu       sync.Mutex
+	peers    map[string]*webrtc.PeerConnection // id viewer -> koneksi, untuk bye
+	logouts  map[string]bool                   // viewer yang menekan Keluar
+	chans    map[string]*webrtc.DataChannel    // id viewer -> data channel "input", untuk kabar Suara/Mic/clipboard
+	lastClip *clipText                         // isi clipboard komputer terakhir, untuk viewer yang baru tersambung
 }
 
 // closeAllViewers memutus semua viewer, mis. saat layar dikunci. Viewer akan
@@ -163,7 +165,7 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 			return
 		}
 		// ukuran layar asli (untuk skala scroll), OS (untuk teks & pintasan),
-		// dan fitur suara yang tersedia (untuk tombol Suara/Mic)
+		// fitur suara yang tersedia (untuk tombol Suara/Mic), dan clipboard
 		dc.OnOpen(func() {
 			s.mu.Lock()
 			if s.peers[id] != nil {
@@ -174,8 +176,20 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 			}
 			s.mu.Unlock()
 			st := s.desk.CurrentStream()
-			_ = dc.SendText(fmt.Sprintf(`{"t":"size","w":%d,"h":%d,"os":%q,"audio":%t,"mic":%t}`,
-				st.Width, st.Height, runtime.GOOS, canAudio, canMic))
+			clipOK, clipWhy := s.clipCaps()
+			size, _ := json.Marshal(struct {
+				T       string `json:"t"`
+				W       int32  `json:"w"`
+				H       int32  `json:"h"`
+				OS      string `json:"os"`
+				Audio   bool   `json:"audio"`
+				Mic     bool   `json:"mic"`
+				Clip    bool   `json:"clip"`
+				ClipWhy string `json:"clipwhy,omitempty"`
+			}{"size", st.Width, st.Height, runtime.GOOS, canAudio, canMic, clipOK, clipWhy})
+			_ = dc.SendText(string(size))
+			s.sendLastClip(dc)
+			s.clipWatch()
 		})
 		dc.OnMessage(func(m webrtc.DataChannelMessage) {
 			if name, ok := qualityRequest(m.Data); ok {
@@ -184,6 +198,11 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 			}
 			if kind, on, ok := avRequest(m.Data); ok {
 				s.setAV(id, who, kind, on, dc)
+				return
+			}
+			if text, paste, ok := clipRequest(m.Data); ok {
+				// goroutine: menunggu sebentar sebelum Ctrl+V
+				go s.setClip(who, text, paste, func(msg string) { _ = dc.SendText(msg) })
 				return
 			}
 			input.handle(m.Data)
@@ -225,6 +244,7 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 				s.mu.Unlock()
 				input.releaseAll()
 				s.dropAV(id)
+				s.clipWatch()
 				if v.started {
 					s.capt.Release()
 				}

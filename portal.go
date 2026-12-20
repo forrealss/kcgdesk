@@ -30,6 +30,7 @@ const (
 	ifaceSC    = "org.freedesktop.portal.ScreenCast"
 	ifaceReq   = "org.freedesktop.portal.Request"
 	ifaceSess  = "org.freedesktop.portal.Session"
+	ifaceClip  = "org.freedesktop.portal.Clipboard"
 
 	deviceKeyboard      = 1
 	devicePointer       = 2
@@ -57,6 +58,9 @@ type Portal struct {
 	Closed chan struct{}
 	// OnSharing dipanggil saat berbagi layar mulai (true) atau berhenti (false).
 	OnSharing func(active bool)
+	// OnClipboardState dipanggil setiap sesi dibuka, dengan status clipboard
+	// (lihat ClipboardState); untuk aplikasi kcgdesk di laptop.
+	OnClipboardState func(state string)
 
 	openMu  sync.Mutex // satu pembukaan sesi pada satu waktu
 	mu      sync.Mutex // melindungi field di bawah
@@ -64,6 +68,7 @@ type Portal struct {
 	stream  Stream
 	ours    map[dbus.ObjectPath]bool // sesi yang sengaja kita tutup sendiri
 	waiters map[dbus.ObjectPath]chan *dbus.Signal
+	clip    portalClip // clipboard sesi (portal_clipboard.go)
 }
 
 func newToken() string {
@@ -89,6 +94,11 @@ func NewPortal(tokenFile string) (*Portal, error) {
 	}
 	if err := conn.AddMatchSignal(dbus.WithMatchSender(portalDest),
 		dbus.WithMatchInterface(ifaceSess), dbus.WithMatchMember("Closed")); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	// Sinyal clipboard (isi clipboard laptop berubah, aplikasi minta isi dari HP).
+	if err := conn.AddMatchSignal(dbus.WithMatchSender(portalDest), dbus.WithMatchInterface(ifaceClip)); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
@@ -172,6 +182,11 @@ func (p *Portal) open(startTimeout time.Duration, quiet bool) error {
 		return err
 	}
 
+	// Clipboard harus diminta sebelum Start. Dialog izin lalu menampilkan
+	// saklar clipboard; dengan restore token, GNOME memakai pilihan yang
+	// tersimpan bersama izin itu. Gagal = portal belum mendukung clipboard.
+	clipAsked := p.obj.Call(ifaceClip+".RequestClipboard", 0, session, map[string]dbus.Variant{}).Err == nil
+
 	// 4. Start: dialog "Izinkan" hanya muncul kalau token tidak ada / tidak berlaku
 	if !usedToken {
 		log.Println("portal: meminta izin berbagi layar (setujui dialog di layar laptop)...")
@@ -226,10 +241,22 @@ func (p *Portal) open(startTimeout time.Duration, quiet bool) error {
 		return errors.New("Start: ukuran stream tidak diketahui")
 	}
 
+	clipOn := false
+	if v, ok := res["clipboard_enabled"]; ok {
+		clipOn, _ = v.Value().(bool)
+	}
+
 	ok = true
 	p.mu.Lock()
 	p.session, p.stream = session, st
+	state := p.clip.started(clipAsked, clipOn)
 	p.mu.Unlock()
+	if state == clipStateOff {
+		log.Println("portal: clipboard belum diizinkan; izinkan lewat aplikasi kcgdesk di laptop (baris Clipboard)")
+	}
+	if p.OnClipboardState != nil {
+		p.OnClipboardState(state)
+	}
 	if !quiet {
 		log.Printf("berbagi layar aktif (node=%d, %dx%d)", st.NodeID, st.Width, st.Height)
 		if p.OnSharing != nil {
@@ -251,6 +278,7 @@ func (p *Portal) closeCurrent(quiet bool) {
 		return
 	}
 	p.closePath(s)
+	p.clipSessionEnded()
 	if !quiet {
 		log.Println("berbagi layar dimatikan (tidak ada yang tersambung)")
 		if p.OnSharing != nil {
@@ -301,6 +329,7 @@ func (p *Portal) dispatch(signals chan *dbus.Signal) {
 			}
 			p.mu.Unlock()
 			if current && !ours {
+				p.clipSessionEnded()
 				if p.OnSharing != nil {
 					p.OnSharing(false)
 				}
@@ -318,6 +347,18 @@ func (p *Portal) dispatch(signals chan *dbus.Signal) {
 				case ch <- sig:
 				default:
 				}
+			}
+		case ifaceClip + ".SelectionOwnerChanged":
+			if len(sig.Body) >= 2 {
+				sess, _ := sig.Body[0].(dbus.ObjectPath)
+				opts, _ := sig.Body[1].(map[string]dbus.Variant)
+				go p.clipOwnerChanged(sess, opts) // membaca isi bisa menunggu aplikasi sumber
+			}
+		case ifaceClip + ".SelectionTransfer":
+			if len(sig.Body) >= 3 {
+				sess, _ := sig.Body[0].(dbus.ObjectPath)
+				serial, _ := sig.Body[2].(uint32)
+				go p.clipTransfer(sess, serial)
 			}
 		}
 	}

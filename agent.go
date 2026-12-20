@@ -37,6 +37,7 @@ type agentParams struct {
 	relayURL  string
 	relayKey  string
 	audio     audioBackend                  // suara komputer & mic virtual; nil = tidak ada
+	clip      clipboardBackend              // clipboard komputer; nil = tidak ada
 	certDir   string                        // folder sertifikat HTTPS (self-signed); "" = tanpa HTTPS
 	onViewers func(n int)                   // jumlah viewer berubah
 	onConnect func(remote string)           // viewer baru tersambung (alamat IP-nya)
@@ -75,6 +76,7 @@ func startViewerAgent(p agentParams) (*viewerAgent, error) {
 	if err := s.setupAudio(p.audio); err != nil {
 		return nil, err
 	}
+	s.setupClipboard(p.clip)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.HandleFunc("GET /config", s.config)

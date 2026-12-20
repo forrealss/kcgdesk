@@ -61,6 +61,13 @@
   #video { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; transform-origin: 0 0; }
   #toast { position: absolute; z-index: 1; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 6px 12px; border-radius: 999px;
     background: rgba(21,23,26,.92); border: 1px solid var(--line); pointer-events: none; white-space: nowrap; }
+  /* kabar clipboard: teks baru disalin di komputer yang di-remote */
+  #clipbar { position: absolute; z-index: 2; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center;
+    gap: 10px; max-width: calc(100% - 24px); padding: 5px 5px 5px 14px; border-radius: 999px; cursor: default;
+    background: rgba(21,23,26,.95); border: 1px solid var(--line); box-shadow: 0 6px 18px rgba(0,0,0,.4); }
+  #clipmsg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #clipbar button { flex-shrink: 0; border-radius: 999px; }
+  body.full.peek #clipbar { top: calc(var(--bar-h, 0px) + 10px); }
   #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     padding: 16px; background: rgba(11, 12, 14, .82); text-align: center; cursor: default; touch-action: auto; }
   [hidden] { display: none !important; }
@@ -140,7 +147,9 @@
   .gest td:first-child { color: var(--muted); width: 50%; }
   .panel textarea { width: 100%; min-height: 130px; resize: vertical; padding: 8px 10px; font: 16px/1.4 system-ui, sans-serif;
     color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
-  .panel .row { display: flex; justify-content: flex-end; margin-top: 10px; }
+  .panel .row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+  .panel .row .left { margin-right: auto; }
+  .usage td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
   .panel input[type=range] { width: 100%; accent-color: var(--accent); }
 
   body.touch .pc-only, body:not(.touch) .touch-only { display: none !important; }
@@ -179,6 +188,7 @@
   <main id="stage" tabindex="0">
     <video id="video" autoplay muted playsinline disablepictureinpicture></video>
     <div id="toast" hidden></div>
+    <div id="clipbar" role="status" hidden><span id="clipmsg"></span><button type="button" id="clipcopy" class="primary"></button></div>
     <div id="overlay" hidden></div>
   </main>
   <div id="dock">
@@ -500,6 +510,8 @@ function logout() {
   ime.blur();
   closeSheet();
   if (full) exitFull();
+  clip.last = null; // isi clipboard laptop tidak disimpan setelah keluar
+  $("clipbar").hidden = true;
   av.mic.want = false;
   sound.pause();
   teardown(true);
@@ -572,10 +584,13 @@ async function connect() {
     try { m = JSON.parse(e.data); } catch (_) { return; }
     if (m.t === "size") {
       remoteW = m.w || 0;
+      clip.cap = !!m.clip;
+      clip.why = m.clipwhy || "";
       if (m.os && m.os !== remoteOS) { remoteOS = m.os; pref.set("os", m.os); applyOS(); if (sheetName) openSheet(sheetName); }
     }
     if (m.t === "q") { quality = m.p; if (sheetName === "quality" || sheetName === "menu") openSheet(sheetName); }
     if (m.t === "size" || m.t === "audio" || m.t === "mic") avMessage(m);
+    if (m.t === "clip") clipMessage(m);
   };
   conn.ontrack = (e) => {
     if (e.track.kind === "audio") {
@@ -634,16 +649,29 @@ video.addEventListener("resize", () => {
 
 // ---------- statistik ----------
 function startStats() { stopStats(); lastStats = null; statsTimer = setInterval(updateStats, 1000); }
-function stopStats() { clearInterval(statsTimer); statsTimer = 0; $("stats").textContent = ""; }
+function stopStats() {
+  clearInterval(statsTimer);
+  statsTimer = 0;
+  $("stats").textContent = "";
+  usage.rate = 0;
+  flushUsage();
+  renderUsage();
+}
 
 async function updateStats() {
   if (!pc) return;
-  const report = await pc.getStats();
-  let v = null, pair = null;
+  const conn = pc;
+  const report = await conn.getStats();
+  if (conn !== pc) return; // sudah sambung ulang selagi menunggu
+  let v = null, pair = null, transport = null;
   report.forEach((s) => {
     if (s.type === "inbound-rtp" && s.kind === "video") v = s;
     if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded") pair = s;
+    if (s.type === "transport" && s.bytesReceived != null) transport = s;
   });
+  // Pemakaian data: semua yang lewat koneksi (video, suara, mic, input).
+  const io = transport || pair;
+  if (io) countUsage(conn, (io.bytesReceived || 0) + (io.bytesSent || 0));
   const parts = [];
   if (v) {
     if (v.frameWidth) parts.push(`${v.frameWidth}×${v.frameHeight}`);
@@ -661,8 +689,68 @@ async function updateStats() {
     const lc = report.get(pair.localCandidateId), rc = report.get(pair.remoteCandidateId);
     parts.push(lc?.candidateType === "relay" || rc?.candidateType === "relay" ? "lewat relay" : "langsung");
   }
+  if (usage.session) parts.push(fmtBytes(usage.session));
   $("stats").textContent = parts.join("  ·  ");
 }
+
+// ---------- pemakaian data ----------
+// Dari statistik WebRTC per koneksi (selisihnya, supaya sambung ulang tidak
+// terhitung dua kali). "Hari ini" disimpan di browser perangkat ini. Tambahan
+// dari Tailscale tidak terhitung, jadi hitungan operator bisa sedikit lebih besar.
+const usage = { session: 0, rate: 0, conn: null, base: 0, at: 0, pending: 0, flushedAt: 0 };
+function todayKey() {
+  const d = new Date();
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+function usageToday() {
+  let v = null;
+  try { v = JSON.parse(pref.get("data", "null")); } catch (_) {}
+  return v && v.d === todayKey() ? Number(v.b) || 0 : 0;
+}
+function flushUsage() {
+  if (!usage.pending) return;
+  pref.set("data", JSON.stringify({ d: todayKey(), b: usageToday() + usage.pending }));
+  usage.pending = 0;
+  usage.flushedAt = Date.now();
+}
+function countUsage(conn, total) {
+  const now = performance.now();
+  if (usage.conn !== conn) { usage.conn = conn; usage.base = 0; usage.at = 0; }
+  const delta = Math.max(0, total - usage.base);
+  const dt = usage.at ? (now - usage.at) / 1000 : 0;
+  usage.base = total;
+  usage.at = now;
+  usage.session += delta;
+  usage.pending += delta;
+  if (dt > 0) usage.rate = usage.rate ? usage.rate * 0.8 + (delta / dt) * 0.2 : delta / dt; // dihaluskan ±5 detik
+  if (Date.now() - usage.flushedAt > 10000) flushUsage();
+  renderUsage();
+}
+const fmtNum = (n, digits) => n.toLocaleString("id-ID", { maximumFractionDigits: digits });
+function fmtBytes(b) {
+  if (b < 1e6) return fmtNum(b / 1e3, 0) + " KB";
+  if (b < 1e9) return fmtNum(b / 1e6, b < 1e7 ? 1 : 0) + " MB";
+  return fmtNum(b / 1e9, 2) + " GB";
+}
+function buildUsage(body) {
+  const row = (label, id) => el("tr", {}, el("td", { text: label }), el("td", { id }));
+  body.append(el("h3", { text: "Pemakaian data" }),
+    el("table", { class: "gest usage" }, row("Sesi ini", "use-session"), row("Hari ini", "use-today"), row("Sekarang", "use-rate")),
+    el("p", { class: "note", text: "Perkiraan dari koneksi kcgdesk. Hitungan operator bisa sedikit lebih besar karena tambahan dari Tailscale." }));
+  renderUsage();
+}
+// Memperbarui angka di Menu (kalau sedang terbuka).
+function renderUsage() {
+  const s = $("use-session");
+  if (!s) return;
+  s.textContent = fmtBytes(usage.session);
+  $("use-today").textContent = fmtBytes(usageToday() + usage.pending);
+  $("use-rate").textContent = usage.rate > 0
+    ? "±" + fmtNum(usage.rate * 8 / 1e6, 1) + " Mbps · ≈" + fmtBytes(usage.rate * 3600) + "/jam"
+    : "–";
+}
+// HP bisa menutup tab di latar belakang tanpa pagehide: simpan saat disembunyikan.
+document.addEventListener("visibilitychange", () => { if (document.hidden) flushUsage(); });
 
 // ---------- toast & panel menu ----------
 let toastTimer = 0;
@@ -761,15 +849,129 @@ function buildShortcuts(body) {
     option(label, hint, false, () => { sendCombo(codes); closeSheet(); toast(label + " (" + hint + ")"); }))));
 }
 
+// Kirim teks: ketik huruf demi huruf, atau (kalau clipboard tersedia) tempel
+// lewat clipboard komputer. Di atasnya: teks terakhir yang disalin di komputer.
 function buildText(body) {
+  if (clip.last) body.append(el("div", { class: "opts" }, clipFromOption()), el("h3", { text: "Kirim ke " + deviceName() }));
   const ta = el("textarea", { placeholder: "Tempel atau ketik teks di sini…", autocapitalize: "off", autocomplete: "off", spellcheck: "false" });
-  const go = el("button", { type: "button", class: "primary", text: "Kirim ke " + osName(), onclick: () => {
+  const row = el("div", { class: "row" });
+  if (navigator.clipboard && navigator.clipboard.readText && window.isSecureContext) {
+    row.append(el("button", { type: "button", class: "left", text: "Isi dari clipboard", title: "Isi kotak teks dengan clipboard " + here(), onclick: async () => {
+      try { ta.value = await navigator.clipboard.readText(); } catch (_) { toast("Browser menolak membaca clipboard"); }
+    } }));
+  }
+  row.append(el("button", { type: "button", class: clip.cap ? "" : "primary", text: "Ketik", onclick: () => {
     const n = sendText(ta.value);
     closeSheet();
     toast(n ? `Terkirim ${n} karakter` : "Teks kosong");
-  } });
-  body.append(ta, el("p", { class: "note", text: "Teks diketik ke jendela yang sedang aktif di " + osName() + ", seperti mengetik di keyboard." }), el("div", { class: "row" }, go));
+  } }));
+  if (clip.cap) {
+    row.append(el("button", { type: "button", class: "primary", text: "Tempel ke " + deviceName(), onclick: () => {
+      if (!ta.value) { toast("Teks kosong"); return; }
+      const msg = JSON.stringify({ t: "clip", s: ta.value, paste: true });
+      // Pesan data channel yang bisa dibaca agent maksimal 64 KiB.
+      if (new TextEncoder().encode(msg).length > 64000) { toast("Teks terlalu panjang untuk clipboard, pakai Ketik"); return; }
+      if (!dc || dc.readyState !== "open") { toast("Belum tersambung"); return; }
+      dc.send(msg);
+      closeSheet();
+    } }));
+  }
+  const note = clip.cap
+    ? "Tempel memakai clipboard " + deviceName() + ": cepat, cocok untuk teks panjang dan emoji. Ketik mengetik huruf demi huruf, untuk terminal atau kolom yang menolak tempel."
+    : "Teks diketik ke jendela yang sedang aktif di " + osName() + ", seperti mengetik di keyboard." + (clip.why ? " " + clip.why : "");
+  body.append(ta, el("p", { class: "note", text: note }), row);
+  if (!touchUI && clip.cap) body.append(el("h3", { text: "Clipboard" }), el("div", { class: "opts" }, clipNotifyOption()));
   setTimeout(() => ta.focus(), 50);
+}
+
+// ---------- clipboard ----------
+// Teks yang disalin di komputer dikirim agent ({"t":"clip"}); bar kecil
+// menawarkan menyalinnya ke perangkat ini. Teks dari perangkat ini masuk ke
+// clipboard komputer lewat Kirim teks → Tempel.
+const clip = { cap: false, why: "", last: null, notify: pref.get("clipnotify", "1") === "1" };
+let clipTimer = 0;
+const here = () => (touchUI ? "HP" : "komputer ini");
+const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+function clipPreview(s) {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length > 48 ? one.slice(0, 47) + "…" : one;
+}
+function clipMessage(m) {
+  if (m.err) { toast(m.err); return; }
+  if (m.ok) { toast(m.paste ? "Ditempel di " + deviceName() : "Tersalin ke clipboard " + deviceName()); return; }
+  if (typeof m.s !== "string") return;
+  clip.last = { s: m.s, secret: !!m.secret, cut: !!m.cut };
+  if (!m.init && clip.notify) showClipBar();
+  if (sheetName === "menu") openSheet("menu");
+}
+function showClipBar() {
+  const c = clip.last;
+  $("clipmsg").textContent = cap1(deviceName()) + (c.secret ? " menyalin teks rahasia" : " menyalin: “" + clipPreview(c.s) + "”");
+  $("clipcopy").textContent = "Salin ke " + here();
+  $("clipbar").hidden = false;
+  clearTimeout(clipTimer);
+  clipTimer = setTimeout(() => { $("clipbar").hidden = true; }, 8000);
+}
+// Salin ke clipboard perangkat ini. Di halaman HTTP navigator.clipboard tidak
+// ada, tapi execCommand("copy") masih diizinkan selama dipicu ketukan/klik.
+async function copyHere(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (_) { /* coba cara lama */ }
+  }
+  const ta = el("textarea", { readonly: "", "aria-hidden": "true" });
+  ta.value = text;
+  ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+  $("app").append(ta); // di dalam #app supaya tetap jalan saat layar penuh
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (_) {}
+  ta.remove();
+  if (!touchUI) stage.focus();
+  return ok;
+}
+async function copyLastClip() {
+  const c = clip.last;
+  if (!c) return;
+  $("clipbar").hidden = true;
+  const ok = await copyHere(c.s);
+  toast(ok ? "Tersalin ke " + here() + (c.cut ? " (terpotong, maks 60 KB)" : "") : "Browser menolak menyalin");
+  if (!touchUI && !sheetName) stage.focus(); // keyboard kembali ke komputer yang di-remote
+}
+$("clipcopy").onclick = copyLastClip;
+// Ketukan di bar tidak boleh sampai ke layar remote (jadi klik di komputer),
+// dan tombolnya tidak mencuri fokus dari layar (PC) atau keyboard HP.
+for (const t of ["pointerdown", "mousedown", "contextmenu", "wheel"]) {
+  $("clipbar").addEventListener(t, (e) => {
+    e.stopPropagation();
+    if ((t === "pointerdown" || t === "mousedown") && e.target.closest("button")) e.preventDefault();
+  });
+}
+function clipFromOption() {
+  const c = clip.last;
+  return option(c.secret ? "Teks rahasia" : clipPreview(c.s), "Dari " + deviceName() + " · ketuk untuk menyalin ke " + here(), false,
+    () => { closeSheet(); copyLastClip(); });
+}
+// Saklar bar kabar clipboard; diperbarui di tempat supaya isi lembar tidak hilang.
+function clipNotifyOption() {
+  const b = option("", "", false, () => {
+    clip.notify = !clip.notify;
+    pref.set("clipnotify", clip.notify ? "1" : "0");
+    paint();
+  });
+  const paint = () => {
+    b.replaceChildren("Kabari saat " + deviceName() + " menyalin", el("small", { text: clip.notify ? "Nyala: muncul bar dengan tombol Salin" : "Mati" }));
+    b.classList.toggle("on", clip.notify);
+  };
+  paint();
+  return b;
+}
+function clipOptions() {
+  const items = [];
+  if (clip.last) items.push(clipFromOption());
+  items.push(option("Kirim teks", clip.cap ? "Tempel atau ketik teks dari " + here() : "Ketik teks dari " + here(), false, () => openSheet("text")));
+  if (clip.cap) items.push(clipNotifyOption());
+  return items;
 }
 
 function statsToggle() {
@@ -799,11 +1001,13 @@ function avOptions() {
 function buildMenu(body) {
   const avs = avOptions();
   if (avs.length) body.append(el("h3", { text: "Suara" }), el("div", { class: "opts two" }, ...avs));
+  body.append(el("h3", { text: "Clipboard" }), el("div", { class: "opts" }, ...clipOptions()));
+  if (!clip.cap && clip.why) body.append(el("p", { class: "note", text: clip.why }));
   body.append(el("h3", { text: "Kualitas gambar" }));
   buildQuality(body);
+  buildUsage(body);
   body.append(el("h3", { text: "Lainnya" }), el("div", { class: "grid" },
     option("Pas layar", "Reset zoom", false, () => { resetView(); closeSheet(); }),
-    option("Kirim teks", "Tempel teks panjang", false, () => openSheet("text")),
     option(full ? "Keluar layar penuh" : "Layar penuh", full ? "Tampilkan bar lagi" : "Sembunyikan bar", false, () => { closeSheet(); toggleFull(); }),
     option("Bantuan gestur", "Mode & kecepatan kursor", false, () => openSheet("help")),
     option("Sambung ulang", "", false, () => { closeSheet(); connect(); }),
@@ -1573,13 +1777,16 @@ handle.addEventListener("pointercancel", endHandleDrag);
 handle.addEventListener("click", (e) => { if (e.detail === 0) setPeek(!peek); });
 handle.addEventListener("contextmenu", (e) => e.preventDefault());
 // Tinggi bar bisa berubah saat dimunculkan (baris Tombol, F1–F12, keyboard HP).
-new ResizeObserver(() => {
+const barObserver = new ResizeObserver(() => {
   document.body.style.setProperty("--dock-h", $("dock").offsetHeight + "px");
+  document.body.style.setProperty("--bar-h", $("bar").offsetHeight + "px");
   placeHandle();
-}).observe($("dock"));
+});
+barObserver.observe($("dock"));
+barObserver.observe($("bar"));
 
 // Saat tab ditutup/di-reload: kabari agent (beacon bye) supaya pipeline segera berhenti.
-window.addEventListener("pagehide", () => { clearTimeout(retryTimer); teardown(); });
+window.addEventListener("pagehide", () => { clearTimeout(retryTimer); teardown(); flushUsage(); });
 
 $("stats").hidden = !showStats;
 if (touchUI) { buildKeys(); renderMods(); renderMode(); }

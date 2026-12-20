@@ -20,15 +20,18 @@ type statusFile struct {
 	dir string
 	mu  sync.Mutex
 	st  struct {
-		URL      string `json:"url"`
-		Label    string `json:"label"`
-		Viewers  int    `json:"viewers"`
-		Sharing  bool   `json:"sharing"` // sesi berbagi layar GNOME sedang terbuka
-		Audio    int    `json:"audio"`   // viewer yang sedang mendengarkan suara laptop
-		Mic      bool   `json:"mic"`     // mic HP sedang masuk ke "Mic HP (kcgdesk)"
-		Password bool   `json:"password"`
-		PID      int    `json:"pid"`
-		Started  string `json:"started"`
+		URL     string `json:"url"`
+		Label   string `json:"label"`
+		Viewers int    `json:"viewers"`
+		Sharing bool   `json:"sharing"` // sesi berbagi layar GNOME sedang terbuka
+		Audio   int    `json:"audio"`   // viewer yang sedang mendengarkan suara laptop
+		Mic     bool   `json:"mic"`     // mic HP sedang masuk ke "Mic HP (kcgdesk)"
+		// Clipboard HP <-> laptop: on, off (izin tersimpan belum mencakup
+		// clipboard), unsupported, atau "" (belum diketahui).
+		Clipboard string `json:"clipboard"`
+		Password  bool   `json:"password"`
+		PID       int    `json:"pid"`
+		Started   string `json:"started"`
 	}
 }
 
@@ -77,6 +80,16 @@ func (s *statusFile) SetSharing(on bool) {
 	}
 	s.mu.Lock()
 	s.st.Sharing = on
+	s.mu.Unlock()
+	s.write()
+}
+
+func (s *statusFile) SetClipboard(state string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.st.Clipboard = state
 	s.mu.Unlock()
 	s.write()
 }

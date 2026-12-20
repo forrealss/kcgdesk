@@ -34,6 +34,14 @@ def find_agent():
 DESK = find_agent()
 RUNTIME = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "kcgdesk")
 ENV_FILE = os.path.join(GLib.get_user_config_dir(), "kcgdesk", "env")
+# Izin berbagi layar yang disimpan GNOME (restore token). Dihapus = saat
+# menyala lagi, kcgdesk memunculkan dialog izin GNOME.
+TOKEN_FILE = os.path.join(GLib.get_user_config_dir(), "kcgdesk", "restore_token")
+CLIP_TEXT = {
+    "on": "Aktif · teks yang disalin bisa dibawa antara HP dan laptop",
+    "off": "Belum diizinkan · perlu izin GNOME sekali lagi, di depan laptop",
+    "unsupported": "Belum didukung Ubuntu di laptop ini",
+}
 
 CSS = """
 .qr-frame { background: white; border-radius: 12px; padding: 12px; }
@@ -114,6 +122,11 @@ class Window(Adw.ApplicationWindow):
         self.pass_btn.connect("clicked", self.on_password)
         self.pass_row.add_suffix(self.pass_btn)
         group.add(self.pass_row)
+        self.clip_row = Adw.ActionRow(title="Clipboard HP ↔ laptop", subtitle="…")
+        self.clip_btn = Gtk.Button(label="Izinkan…", valign=Gtk.Align.CENTER, visible=False)
+        self.clip_btn.connect("clicked", self.on_allow_clipboard)
+        self.clip_row.add_suffix(self.clip_btn)
+        group.add(self.clip_row)
         note = Gtk.Label(label="Menutup jendela ini tidak mematikan kcgdesk.", wrap=True, margin_top=18)
         note.add_css_class("footnote")
         group.add(note)
@@ -145,7 +158,7 @@ class Window(Adw.ApplicationWindow):
                 # Belum siap: menunggu Tailscale, atau dialog izin GNOME (saat pertama kali).
                 self.active_row.set_subtitle(
                     "Menyalakan… Kalau muncul dialog izin GNOME, aktifkan “Allow Remote Interaction” "
-                    "lalu klik Share. Pastikan Tailscale sudah tersambung.")
+                    "dan “Allow Clipboard Access”, lalu klik Share. Pastikan Tailscale sudah tersambung.")
             elif state == "active":
                 n = st.get("viewers", 0) if st else 0
                 sharing = st.get("sharing", False) if st else False
@@ -187,6 +200,13 @@ class Window(Adw.ApplicationWindow):
         self.pass_row.set_subtitle(
             "Aktif · diminta setiap membuka kcgdesk di HP" if has_pass else "Belum diatur · akses memakai token di QR")
         self.pass_btn.set_label("Ganti…" if has_pass else "Atur…")
+
+        clip = st.get("clipboard", "") if st else ""
+        if st:
+            self.clip_row.set_subtitle(CLIP_TEXT.get(clip, "Menunggu kcgdesk siap…"))
+        else:
+            self.clip_row.set_subtitle("Statusnya tampil saat kcgdesk menyala")
+        self.clip_btn.set_visible(clip == "off" and not self.busy)
         return GLib.SOURCE_CONTINUE
 
     def show_qr(self):
@@ -285,6 +305,36 @@ class Window(Adw.ApplicationWindow):
         p2.connect("changed", validate)
         dialog.connect("response", lambda _d, resp: resp == "save" and self.save_password(p1.get_text()))
         dialog.present(self)
+
+    def on_allow_clipboard(self, _btn):
+        dialog = Adw.AlertDialog(
+            heading="Izinkan clipboard",
+            body="kcgdesk dinyalakan ulang, lalu GNOME menampilkan dialog izin berbagi layar. "
+                 "Pastikan “Allow Remote Interaction” dan “Allow Clipboard Access” menyala, lalu klik Share. "
+                 "HP yang sedang tersambung terputus sebentar.")
+        dialog.add_response("cancel", "Batal")
+        dialog.add_response("allow", "Lanjut")
+        dialog.set_response_appearance("allow", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("allow")
+        dialog.set_close_response("cancel")
+        dialog.connect("response", lambda _d, resp: resp == "allow" and self.reset_permission())
+        dialog.present(self)
+
+    def reset_permission(self):
+        # Izin lama dibuat tanpa clipboard; GNOME memakai isinya apa adanya. Lupakan,
+        # supaya kcgdesk meminta izin baru (dengan clipboard) saat menyala.
+        try:
+            os.remove(TOKEN_FILE)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            self.toast("Gagal: " + e.strerror)
+            return
+        self.busy = True
+        self.clip_btn.set_visible(False)
+        self.active_row.set_subtitle("Menyalakan ulang… Setujui dialog izin GNOME yang muncul.")
+        self.run(["systemctl", "--user", "restart", SERVICE], self.finish,
+                 "kcgdesk dinyalakan ulang; setujui dialog izin GNOME")
 
     def save_password(self, password):
         def saved(ok, msg):

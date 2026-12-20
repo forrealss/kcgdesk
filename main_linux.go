@@ -101,10 +101,13 @@ func run(o options) {
 		status = newStatusFile(eps[0].link, eps[0].label, access.passwordMode())
 	}
 	portal.OnSharing = status.SetSharing
+	// Status clipboard sudah diketahui dari Setup; berikutnya ikut setiap sesi dibuka.
+	status.SetClipboard(portal.ClipboardState())
+	portal.OnClipboardState = status.SetClipboard
 
 	a, err := startViewerAgent(agentParams{ln: ln, tsOnly: tsOnly, access: access, desk: portal,
 		starter: starter, bitrate: o.bitrate, fps: o.fps, relayURL: o.relayURL, relayKey: relayKey,
-		audio: newAudioBackend(), certDir: filepath.Join(cfgDir, "kcgdesk"),
+		audio: newAudioBackend(), clip: portal, certDir: filepath.Join(cfgDir, "kcgdesk"),
 		onViewers: status.SetViewers, onAV: status.SetAV})
 	if err != nil {
 		log.Fatal(err)

@@ -48,7 +48,7 @@ Unduh file untuk sistemmu di bagian [Download](#download).
 **Ubuntu**: buka aplikasi **kcgdesk** dari menu aplikasi.
 
 1. Di bagian **Keamanan**, klik **Atur…**, lalu buat password (minimal 8 karakter).
-2. Nyalakan **kcgdesk aktif**. Saat pertama kali, GNOME menampilkan dialog izin: aktifkan **Allow Remote Interaction**, lalu klik **Share**.
+2. Nyalakan **kcgdesk aktif**. Saat pertama kali, GNOME menampilkan dialog izin: aktifkan **Allow Remote Interaction** dan **Allow Clipboard Access**, lalu klik **Share**.
 3. Nyalakan **Nyalakan otomatis** supaya kcgdesk menyala setiap kali login.
 
 **Windows**: di halaman terakhir installer, biarkan **Jalankan kcgdesk sekarang** tercentang. Panel pengaturan terbuka di browser: klik **Atur password**, isi dua kali, lalu **Simpan**. Panel ini bisa dibuka lagi dengan klik ikon kcgdesk di system tray.
@@ -123,6 +123,8 @@ Windows (aplikasi tray "kcgdesk.exe", jalan sebagai pengguna yang login)
 | `viewer.go` | Satu koneksi WebRTC per viewer; HTTP `/config`, `/offer`, `/bye` untuk jalur LAN |
 | `audio.go` | Suara laptop ke viewer dan mic HP ke laptop: track Opus, tombol nyala/mati, hanya satu HP yang didengar |
 | `audio_linux.go` | Linux: penangkap suara (GStreamer) dan mic virtual "Mic HP (kcgdesk)" (PipeWire module-rtp-source) |
+| `clipboard.go` | Clipboard teks HP ↔ komputer: pesan di data channel, batas ukuran, Tempel (Ctrl+V) |
+| `portal_clipboard.go`, `clipboard_windows.go` | Clipboard per OS: portal GNOME (`RequestClipboard`, `SelectionRead`/`SelectionWrite`) dan Win32 |
 | `tlsmux.go` | HTTP dan HTTPS di port yang sama (HTTPS dibutuhkan browser untuk mic), sertifikat buatan sendiri |
 | `quality.go` | Preset kualitas (hemat/seimbang/tajam) yang dipilih dari viewer |
 | `auth.go` | Token atau password (bcrypt), pembatas tebakan, `-set-password` |
@@ -198,7 +200,7 @@ go build -o kcgdesk .
 ./kcgdesk
 ```
 
-Pada run pertama, GNOME menampilkan dialog izin remote desktop. **Aktifkan "Allow Remote Interaction"** (tanpa ini hanya bisa melihat, tidak bisa mengontrol), centang *Remember* kalau ada, lalu klik **Share**. Token izinnya disimpan di `~/.config/kcgdesk/restore_token`, jadi run berikutnya tidak memunculkan dialog lagi. Kalau log menulis `kontrol keyboard/mouse tidak diizinkan`, jalankan `./kcgdesk -reset` untuk memunculkan dialog lagi.
+Pada run pertama, GNOME menampilkan dialog izin remote desktop. **Aktifkan "Allow Remote Interaction"** (tanpa ini hanya bisa melihat, tidak bisa mengontrol) dan **"Allow Clipboard Access"** (untuk [Clipboard](#clipboard)), centang *Remember* kalau ada, lalu klik **Share**. Token izinnya disimpan di `~/.config/kcgdesk/restore_token`, jadi run berikutnya tidak memunculkan dialog lagi. Kalau log menulis `kontrol keyboard/mouse tidak diizinkan`, jalankan `./kcgdesk -reset` untuk memunculkan dialog lagi.
 
 Izin tersimpan itu terikat pada identitas aplikasi, yang ditebak portal dari cara agent dijalankan. Agent yang dijalankan dari app lain, terminal, atau systemd dianggap aplikasi berbeda. Jadi saat pindah cara menjalankan, dialog muncul **sekali** lagi.
 
@@ -235,7 +237,8 @@ Pola kontrolnya diadaptasi dari klien remote desktop seperti RustDesk dan AnyDes
 |---|---|
 | **Kualitas** | Hemat data (720p, 15 fps, ±1,5 Mbps), Seimbang (1080p, 30 fps, ±4 Mbps), Tajam (asli, 60 fps, ±10 Mbps). Diterapkan langsung tanpa memutus sesi, dan diingat per perangkat. |
 | **Pintasan** | Kombinasi yang biasanya "dimakan" browser/OS lokal: Activities (Super), Alt+Tab, Alt+F4, Ctrl+Alt+T, salin/tempel/potong, urungkan, pilih semua, simpan, cari, tab baru/tutup, screenshot, Esc. |
-| **Kirim teks** | Tempel teks panjang (URL, kata sandi, kode); diketik ke jendela yang aktif di Ubuntu. |
+| **Kirim teks** | Teks dari HP ke laptop: **Tempel** (lewat clipboard laptop, lalu Ctrl+V) atau **Ketik** (huruf demi huruf). Di atasnya ada teks terakhir yang disalin di laptop. Lihat [Clipboard](#clipboard). |
+| **Pemakaian data** (HP) | Data terpakai sesi ini dan hari ini, plus perkiraan per jam. Di desktop, angka sesi ini ada di baris statistik. Lihat [Pemakaian data](#pemakaian-data). |
 | **Tampilan** (desktop) | Pas layar, atau Ukuran asli 1:1 (lebih tajam; tampilan bergeser mengikuti mouse). |
 | **Layar penuh** | Bar disembunyikan, jadi layar remote memenuhi layar. Di HP juga lewat ikon empat sudut di bar atas. Lihat [Layar penuh](#layar-penuh). |
 
@@ -299,6 +302,29 @@ Layar penuh menyembunyikan bar atas dan bawah kcgdesk, jadi layar laptop memenuh
 - **Keluar**: munculkan bar lalu ketuk ikon layar penuh lagi (atau **Menu → Keluar layar penuh**), atau pakai tombol/gestur Kembali di HP. Di laptop/PC, tekan Esc. Kalau kcgdesk dibuka lewat HTTPS, Esc ikut dikirim ke laptop, jadi tahan Esc untuk keluar.
 - Browser di iPhone belum mendukung layar penuh untuk halaman web, jadi di iPhone yang disembunyikan hanya bar kcgdesk.
 
+### Clipboard
+
+Teks yang disalin bisa dibawa antara HP dan laptop, dua arah (hanya teks, maksimal 60 KB).
+
+- **Laptop → HP**: begitu ada teks disalin di laptop, muncul bar kecil di atas layar, misalnya *Laptop menyalin: “https://…”*. Ketuk **Salin ke HP**, lalu tempel di aplikasi mana pun di HP. Teks terakhir dari laptop juga ada di **Menu → Clipboard**. Bar ini bisa dimatikan lewat **Kabari saat laptop menyalin**.
+- **HP → laptop**: buka **Kirim teks** (Menu → Clipboard, atau di desktop dari bar atas), tempel teksnya di kotak teks, lalu:
+  - **Tempel ke laptop**: teks masuk ke clipboard laptop lalu ditekan Ctrl+V. Cepat, cocok untuk teks panjang, emoji, dan huruf non-Latin.
+  - **Ketik**: diketik huruf demi huruf, untuk terminal (yang menempel dengan Ctrl+Shift+V) atau kolom yang menolak tempel.
+- Teks dari pengelola password (misalnya KeePassXC) tetap bisa disalin, tapi isinya tidak ditampilkan di bar.
+- Clipboard hanya dipakai selama ada HP tersambung, lewat koneksi yang sama dengan video (terenkripsi), dan isinya tidak pernah ditulis ke log.
+
+**Izin sekali di Ubuntu.** GNOME menyimpan pilihan clipboard bersama izin berbagi layar. Izin yang dibuat sebelum fitur ini ada belum mencakup clipboard, jadi aplikasi kcgdesk menampilkan **Clipboard HP ↔ laptop: Belum diizinkan**. Di depan laptop, klik **Izinkan…** di baris itu: kcgdesk dinyalakan ulang dan dialog GNOME muncul. Pastikan **Allow Remote Interaction** dan **Allow Clipboard Access** menyala, lalu klik **Share**. Di Windows tidak perlu izin apa pun.
+
+### Pemakaian data
+
+**Menu → Pemakaian data** di HP menampilkan:
+
+- **Sesi ini**: sejak halaman kcgdesk dibuka, termasuk saat tersambung ulang.
+- **Hari ini**: disimpan di browser HP, mulai dari nol setiap ganti hari.
+- **Sekarang**: kecepatan saat ini dan perkiraan per jam dengan kualitas gambar yang sedang dipakai.
+
+Angkanya dihitung dari koneksi kcgdesk (video, suara, mic, dan input). Hitungan operator bisa sedikit lebih besar karena tambahan dari Tailscale tidak terhitung. Untuk menghemat kuota, pilih kualitas **Hemat data**.
+
 ### Suara dan mic
 
 Dua tombol ikon di bar atas viewer, di dekat **Keluar** (juga ada di **Menu → Suara**). Keduanya bisa dinyalakan dan dimatikan kapan saja tanpa memutus sesi.
@@ -326,6 +352,7 @@ Panel kontrol kecil (GTK4 + libadwaita, Python bawaan sistem) untuk mengatur kcg
 | **Nyalakan otomatis** | Menyala sendiri setiap kali login (`systemctl --user enable/disable kcgdesk`) |
 | **Akses dari HP** | Alamat (dengan tombol salin) dan QR untuk di-scan HP |
 | **Password** | Atur atau ganti password; kcgdesk langsung dinyalakan ulang supaya password baru berlaku |
+| **Clipboard HP ↔ laptop** | Status clipboard. Kalau **Belum diizinkan**, tombol **Izinkan…** meminta izin GNOME yang baru (lihat [Clipboard](#clipboard)) |
 
 Paket .deb sudah memasangnya ke menu aplikasi. Kalau menjalankan kcgdesk dari folder proyek (source), pasang ke menu dengan perintah ini, lalu cari **kcgdesk**:
 
@@ -540,14 +567,13 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dis
 ## Batasan saat ini
 
 - Hanya jalan di sesi yang sudah login **dan tidak terkunci**. Di Ubuntu, layar login GDM dan lock screen tidak terjangkau portal (pembatasan GNOME/Wayland, bukan bug). Batasan versi Windows ada di [bagiannya sendiri](#batasan-versi-windows).
-- Satu monitor (stream pertama), tanpa clipboard dan transfer file. Suara dan mic HP baru ada di Ubuntu.
+- Satu monitor (stream pertama), dan belum ada transfer file. Clipboard hanya untuk teks. Suara dan mic HP baru ada di Ubuntu.
 - kcgdesk-relay melayani satu komputer. TURN lewat TCP/TLS 443 hanya tersedia dengan TURN Cloudflare.
 - Shortcut browser seperti Ctrl+W tidak bisa ditangkap, kecuali di layar penuh dengan Keyboard Lock (Chrome, di localhost/HTTPS).
 - Input memakai method D-Bus portal `Notify*`. Bisa ditingkatkan ke libei (`ConnectToEIS`) supaya overhead lebih kecil.
 
 ## Ide langkah berikutnya
 
-- Clipboard lewat portal `org.freedesktop.portal.Clipboard` (`RequestClipboard` sebelum `Start`)
 - Suara dan mic HP di Windows (WASAPI loopback, driver mic virtual)
 - Bitrate adaptif (TWCC/REMB) dan pilihan resolusi
 - Pilih monitor, multi-monitor
