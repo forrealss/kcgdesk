@@ -66,7 +66,7 @@ Setelah kcgdesk menyala, alamat dan QR untuk HP muncul di aplikasi (Ubuntu) atau
 1. Pastikan Tailscale di HP berstatus **Connected**.
 2. Scan QR tadi dengan kamera HP dan buka alamatnya di **Chrome**, atau ketik alamatnya (`http://100.x.y.z:8090/`).
 3. Masukkan password, lalu **Masuk**. Centang **Ingat di perangkat ini** hanya di HP pribadi.
-4. Layar laptop atau PC muncul. Tombol paling kiri di bar bawah memilih mode kontrol (Touchpad, Mouse, atau Sentuh), lihat [Kontrol](#kontrol). Putar HP ke landscape supaya gambarnya lebih besar.
+4. Layar laptop atau PC muncul. Tombol paling kiri di bar bawah memilih mode kontrol (Touchpad, Mouse, atau Sentuh), lihat [Kontrol](#kontrol). Supaya gambarnya lebih besar, putar HP ke landscape dan ketuk ikon layar penuh (empat sudut) di bar atas; ketuk tombol bulat untuk memunculkan bar lagi. Lihat [Layar penuh](#layar-penuh).
 
 <p align="center">
   <img src="docs/img/viewer-hp.png" width="760" alt="Tiga layar HP: halaman masukkan password, layar laptop tampil di HP, dan Menu berisi suara, mic, dan kualitas gambar">
@@ -237,6 +237,7 @@ Pola kontrolnya diadaptasi dari klien remote desktop seperti RustDesk dan AnyDes
 | **Pintasan** | Kombinasi yang biasanya "dimakan" browser/OS lokal: Activities (Super), Alt+Tab, Alt+F4, Ctrl+Alt+T, salin/tempel/potong, urungkan, pilih semua, simpan, cari, tab baru/tutup, screenshot, Esc. |
 | **Kirim teks** | Tempel teks panjang (URL, kata sandi, kode); diketik ke jendela yang aktif di Ubuntu. |
 | **Tampilan** (desktop) | Pas layar, atau Ukuran asli 1:1 (lebih tajam; tampilan bergeser mengikuti mouse). |
+| **Layar penuh** | Bar disembunyikan, jadi layar remote memenuhi layar. Di HP juga lewat ikon empat sudut di bar atas. Lihat [Layar penuh](#layar-penuh). |
 
 **HP / tablet:** ada tiga mode. Ketuk tombol paling kiri di bar bawah untuk memilih.
 
@@ -271,7 +272,7 @@ Satu gestur menjalankan satu aksi, dan di HP muncul keterangan aksinya. Scroll m
 - **Keyboard** membuka keyboard HP. **Tombol** menampilkan baris Ctrl, Alt, Shift, Super, Esc, Tab, panah, Home/End, PgUp/PgDn, Del, ⌫, Enter, dan F1–F12.
 - Ctrl/Alt/Shift/Super di baris itu bersifat "lengket": ketuk sekali = berlaku untuk tombol, karakter, atau klik berikutnya; ketuk lagi = terkunci; ketuk ketiga = mati. Contohnya Ctrl lalu ketik `c` di keyboard HP menghasilkan Ctrl+C.
 - Kecepatan kursor mode Touchpad dan Mouse diatur di **Menu → Bantuan gestur**.
-- Putar HP ke landscape dan pakai **Layar penuh** supaya gambar lebih besar.
+- Supaya gambar lebih besar, putar HP ke landscape dan pakai [Layar penuh](#layar-penuh).
 
 | Flag | Default | Keterangan |
 |---|---|---|
@@ -284,9 +285,23 @@ Satu gestur menjalankan satu aksi, dan di HP muncul keterangan aksinya. Scroll m
 | `-reset` | | Lupakan izin tersimpan dan tampilkan dialog GNOME lagi |
 | `-set-password` | | Atur password akses (disimpan sebagai hash), lalu keluar |
 
+### Layar penuh
+
+Layar penuh menyembunyikan bar atas dan bawah kcgdesk, jadi layar laptop memenuhi layar HP. Di HP Android, bar alamat browser serta bar status dan navigasi HP ikut hilang.
+
+<p align="center">
+  <img src="docs/img/viewer-hp-layar-penuh.png" width="720" alt="Layar penuh di HP mendatar: layar laptop memenuhi layar, hanya ada tombol bulat kecil di tepi kanan">
+</p>
+
+- **Masuk**: di HP, ketuk ikon layar penuh (empat sudut) di bar atas, atau **Menu → Layar penuh**. Di laptop/PC, klik **Layar penuh** di bar atas.
+- **Munculkan bar**: ketuk tombol bulat. Bar tampil di atas gambar tanpa mengecilkannya; ketuk tombol bulat lagi untuk menyembunyikannya. Keyboard HP yang sedang terbuka tetap terbuka.
+- **Pindahkan tombol bulat**: geser ke tepi kiri atau kanan kalau menutupi sesuatu. Posisinya diingat, terpisah untuk HP tegak dan mendatar.
+- **Keluar**: munculkan bar lalu ketuk ikon layar penuh lagi (atau **Menu → Keluar layar penuh**), atau pakai tombol/gestur Kembali di HP. Di laptop/PC, tekan Esc. Kalau kcgdesk dibuka lewat HTTPS, Esc ikut dikirim ke laptop, jadi tahan Esc untuk keluar.
+- Browser di iPhone belum mendukung layar penuh untuk halaman web, jadi di iPhone yang disembunyikan hanya bar kcgdesk.
+
 ### Suara dan mic
 
-Dua tombol di bar atas viewer, di sebelah **Keluar** (juga ada di **Menu → Suara**). Keduanya bisa dinyalakan dan dimatikan kapan saja tanpa memutus sesi.
+Dua tombol ikon di bar atas viewer, di dekat **Keluar** (juga ada di **Menu → Suara**). Keduanya bisa dinyalakan dan dimatikan kapan saja tanpa memutus sesi.
 
 | Tombol | Fungsi |
 |---|---|

@@ -48,7 +48,7 @@
   .actions::-webkit-scrollbar { display: none; }
   .actions button { flex: 0 0 auto; }
   @media (max-width: 760px) { #stats, #kbd { display: none; } }
-  /* tombol ikon Suara & Mic */
+  /* tombol ikon Suara, Mic, dan Layar penuh (HP) */
   .av { display: flex; gap: 6px; flex-shrink: 0; }
   .av button { padding: 4px 7px; line-height: 0; }
   .av button svg { width: 18px; height: 18px; display: block; }
@@ -88,6 +88,37 @@
     border-top: 1px solid var(--line); }
   #mbar button { flex: 1 1 0; min-width: 0; padding: 10px 4px; overflow: hidden; text-overflow: ellipsis; }
 
+  /* Layar penuh: bar atas dan bawah disembunyikan, jadi layar remote memenuhi
+     layar. Tombol bulat (#handle) memunculkan bar lagi di atas gambar, tanpa
+     mengecilkan gambarnya; tombol itu bisa digeser ke tepi kiri atau kanan. */
+  body.full #bar, body.full #dock { display: none; }
+  body.full.peek #bar { display: flex; position: fixed; top: 0; left: 0; right: 0; z-index: 5;
+    background: color-mix(in srgb, var(--bar) 94%, transparent); animation: from-top .16s ease-out; }
+  body.full.peek #dock { display: block; position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+    animation: from-bottom .16s ease-out; }
+  body.full.peek #toast { bottom: calc(var(--dock-h, 0px) + 14px); }
+  @keyframes from-top { from { transform: translateY(-100%); } }
+  @keyframes from-bottom { from { transform: translateY(100%); } }
+  #handle { position: fixed; z-index: 6; left: 0; top: 0; width: 44px; height: 44px; padding: 0; border-radius: 50%;
+    display: grid; place-items: center; line-height: 0; color: var(--text); background: rgba(21, 23, 26, .78);
+    border: 1px solid rgba(255, 255, 255, .18); box-shadow: 0 4px 14px rgba(0, 0, 0, .45);
+    touch-action: none; cursor: grab; transition: left .18s ease, top .18s ease, opacity .3s; }
+  body.touch #handle { width: 46px; height: 46px; }
+  #handle svg { width: 20px; height: 20px; }
+  #handle:hover { background: rgba(31, 34, 39, .9); }
+  #handle.on { color: var(--accent); border-color: var(--accent); }
+  #handle.idle:not(.on) { opacity: .5; }
+  #handle.drag { transition: none; cursor: grabbing; opacity: 1; }
+  #handle.hint { animation: ring 1.1s ease-out 2; }
+  @keyframes ring {
+    from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 70%, transparent), 0 4px 14px rgba(0, 0, 0, .45); }
+    to { box-shadow: 0 0 0 16px transparent, 0 4px 14px rgba(0, 0, 0, .45); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    body.full.peek #bar, body.full.peek #dock, #handle.hint { animation: none; }
+    #handle { transition: opacity .3s; }
+  }
+
   /* panel menu */
   #sheet { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
     padding: 16px; background: rgba(0,0,0,.5); }
@@ -113,7 +144,7 @@
   .panel input[type=range] { width: 100%; accent-color: var(--accent); }
 
   body.touch .pc-only, body:not(.touch) .touch-only { display: none !important; }
-  body.touch #logout, body.touch #av { margin-left: auto; } /* di HP: Suara, Mic, Keluar di pojok kanan atas */
+  body.touch #logout, body.touch #av { margin-left: auto; } /* di HP: Suara, Mic, Layar penuh, Keluar di pojok kanan atas */
   body.touch #av:not([hidden]) + #logout { margin-left: 0; }
   body.touch #sheet { align-items: flex-end; padding: 0; }
   body.touch .panel { max-width: none; max-height: 78vh; border-radius: 14px 14px 0 0;
@@ -141,6 +172,7 @@
     <div class="av" id="av" hidden>
       <button type="button" id="audio" aria-pressed="false" aria-label="Suara"></button>
       <button type="button" id="mic" aria-pressed="false" aria-label="Mic HP"></button>
+      <button type="button" id="fsicon" class="touch-only"></button>
     </div>
     <button type="button" id="logout" class="danger" title="Putuskan koneksi">Keluar</button>
   </header>
@@ -149,17 +181,20 @@
     <div id="toast" hidden></div>
     <div id="overlay" hidden></div>
   </main>
-  <div id="keys" class="touch-only" hidden>
-    <div class="keyrow" id="keyrow"></div>
-    <div class="keyrow" id="fkeys" hidden></div>
+  <div id="dock">
+    <div id="keys" class="touch-only" hidden>
+      <div class="keyrow" id="keyrow"></div>
+      <div class="keyrow" id="fkeys" hidden></div>
+    </div>
+    <nav id="mbar" class="touch-only">
+      <button type="button" id="mode">Mouse</button>
+      <button type="button" id="kb">Keyboard</button>
+      <button type="button" id="keysbtn">Tombol</button>
+      <button type="button" data-sheet="shortcuts">Pintasan</button>
+      <button type="button" data-sheet="menu">Menu</button>
+    </nav>
   </div>
-  <nav id="mbar" class="touch-only">
-    <button type="button" id="mode">Mouse</button>
-    <button type="button" id="kb">Keyboard</button>
-    <button type="button" id="keysbtn">Tombol</button>
-    <button type="button" data-sheet="shortcuts">Pintasan</button>
-    <button type="button" data-sheet="menu">Menu</button>
-  </nav>
+  <button type="button" id="handle" aria-pressed="false" hidden></button>
   <audio id="sound" hidden></audio>
   <textarea id="ime" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"
     aria-label="Ketik ke Ubuntu"></textarea>
@@ -288,11 +323,15 @@ const ICONS = {
     : '<path d="m16 9 5 6"/><path d="m21 9-5 6"/>')),
   mic: (on) => svgIcon('<path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/>' +
     '<path d="M6 11a6 6 0 0 0 12 0"/><path d="M12 17v4"/><path d="M9 21h6"/>' + (on ? "" : '<path d="m4 4 16 16"/>')),
+  // layar penuh: sudut mengarah keluar; saat layar penuh, sudut mengarah ke dalam
+  full: (on) => svgIcon(on
+    ? '<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>'
+    : '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>'),
 };
 const avName = (kind) => (kind === "audio" ? "Suara " + deviceName() : "Mic HP");
 
 function renderAV() {
-  $("av").hidden = !(av.audio.cap || av.mic.cap);
+  $("av").hidden = !(av.audio.cap || av.mic.cap || touchUI); // di HP selalu ada tombol Layar penuh
   for (const kind of ["audio", "mic"]) {
     const s = av[kind], b = $(kind);
     // redup: menunggu jawaban agent, atau suara masih ditahan aturan autoplay
@@ -460,6 +499,7 @@ function logout() {
   connectGen++; // batalkan sambungan yang mungkin sedang berjalan
   ime.blur();
   closeSheet();
+  if (full) exitFull();
   av.mic.want = false;
   sound.pause();
   teardown(true);
@@ -764,7 +804,7 @@ function buildMenu(body) {
   body.append(el("h3", { text: "Lainnya" }), el("div", { class: "grid" },
     option("Pas layar", "Reset zoom", false, () => { resetView(); closeSheet(); }),
     option("Kirim teks", "Tempel teks panjang", false, () => openSheet("text")),
-    option(document.fullscreenElement ? "Keluar layar penuh" : "Layar penuh", "", false, () => { closeSheet(); toggleFullscreen(); }),
+    option(full ? "Keluar layar penuh" : "Layar penuh", full ? "Tampilkan bar lagi" : "Sembunyikan bar", false, () => { closeSheet(); toggleFull(); }),
     option("Bantuan gestur", "Mode & kecepatan kursor", false, () => openSheet("help")),
     option("Sambung ulang", "", false, () => { closeSheet(); connect(); }),
     statsToggle()));
@@ -930,9 +970,11 @@ function centerOnCursor() {
   view.y = f.H / 2 - (f.y + vc.y * f.h) * view.s;
   clampView(); applyView();
 }
-window.addEventListener("resize", () => {
+// Ukuran layar remote di halaman berubah (jendela, rotasi HP, bar disembunyikan).
+function relayout() {
   if (touchUI && cursorMode() && view.s > 1) centerOnCursor(); else { clampView(); applyView(); }
-});
+}
+window.addEventListener("resize", () => { relayout(); placeHandle(); });
 
 // ---------- kirim input ----------
 function send(msg) { if (dc && dc.readyState === "open") dc.send(JSON.stringify(msg)); }
@@ -1395,18 +1437,146 @@ $("reconnect").onclick = () => connect();
 $("logout").onclick = logout;
 $("audio").onclick = () => setAudio(!av.audio.want);
 $("mic").onclick = () => setMic(!av.mic.want);
-async function toggleFullscreen() {
-  if (document.fullscreenElement) { await document.exitFullscreen(); return; }
-  try { await $("app").requestFullscreen(); } catch (_) { toast("Layar penuh tidak didukung browser ini"); return; }
-  try { await navigator.keyboard.lock(); } catch (_) { /* hanya Chrome + localhost/HTTPS */ }
+// ---------- layar penuh ----------
+// Layar penuh menyembunyikan bar atas dan bawah, jadi layar laptop memenuhi
+// layar; di browser yang mendukung, bar browser dan bar navigasi HP ikut
+// hilang. Tombol bulat memunculkan bar lagi di atas gambar (gambarnya tidak
+// mengecil) dan bisa digeser ke tepi kiri/kanan supaya tidak menutupi apa pun.
+// iPhone belum mendukung layar penuh di browser: di sana hanya bar kcgdesk
+// yang disembunyikan.
+let full = false;   // mode layar penuh
+let peek = false;   // bar sedang dimunculkan lewat tombol bulat
+const handle = $("handle");
+handle.innerHTML = svgIcon('<path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/>');
+// Posisi tombol bulat: tepi kiri/kanan dan tinggi (0 = atas, 1 = bawah), diingat per
+// perangkat, terpisah untuk HP tegak dan mendatar (area hitam di sekitar gambar berbeda).
+const handleKey = () => "handle." + (window.innerWidth > window.innerHeight ? "land" : "port");
+function handlePos() {
+  const m = /^([lr]):([\d.]+)$/.exec(pref.get(handleKey(), ""));
+  return m ? { side: m[1], y: clamp01(Number(m[2])) } : { side: "r", y: 0.15 };
+}
+const GAP = 8; // jarak tombol bulat dari tepi layar dan dari bar
+let hdrag = null, idleTimer = 0;
+
+// Batas atas dan bawah tombol bulat: saat bar dimunculkan, tombol pindah ke antara kedua bar.
+function handleRange() {
+  const top = GAP + (peek ? $("bar").offsetHeight : 0);
+  const bottom = GAP + (peek ? $("dock").offsetHeight : 0);
+  return { top, span: Math.max(0, window.innerHeight - top - bottom - (touchUI ? 46 : 44)) };
+}
+function placeHandle() {
+  if (!full || hdrag?.moved) return;
+  const size = touchUI ? 46 : 44, r = handleRange(), p = handlePos();
+  handle.style.left = (p.side === "l" ? GAP : window.innerWidth - size - GAP) + "px";
+  handle.style.top = (r.top + p.y * r.span) + "px";
+}
+// Tombol bulat meredup kalau tidak disentuh, supaya tidak mengganggu.
+function wakeHandle() {
+  handle.classList.remove("idle");
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => handle.classList.add("idle"), 2500);
+}
+
+function renderFull() {
+  document.body.classList.toggle("full", full);
+  document.body.classList.toggle("peek", full && peek);
+  $("fs").textContent = full ? "Keluar layar penuh" : "Layar penuh";
+  $("fsicon").innerHTML = ICONS.full(full);
+  $("fsicon").setAttribute("aria-label", full ? "Keluar layar penuh" : "Layar penuh");
+  $("fsicon").title = full ? "Keluar layar penuh" : "Layar penuh (sembunyikan bar)";
+  const label = peek ? "Sembunyikan bar" : "Tampilkan bar";
+  handle.classList.toggle("on", peek);
+  handle.setAttribute("aria-pressed", String(peek));
+  handle.setAttribute("aria-label", label);
+  handle.title = label + " (geser untuk memindahkan)";
+  placeHandle(); // sebelum tombol tampil, supaya tidak meluncur dari pojok
+  handle.hidden = !full;
+  if (full) wakeHandle();
+  if (sheetName === "menu") openSheet("menu");
+  requestAnimationFrame(relayout);
+}
+function setPeek(on) { peek = on; renderFull(); }
+
+function enterFull() {
+  full = true;
+  peek = false;
+  renderFull();
+  handle.classList.add("hint");
+  setTimeout(() => handle.classList.remove("hint"), 2300);
+  toast((touchUI ? "Ketuk" : "Klik") + " tombol bulat untuk memunculkan bar");
+  const app = $("app");
+  // requestFullscreen harus dipanggil langsung dari ketukan/klik pengguna.
+  const req = !document.fullscreenElement && app.requestFullscreen ? app.requestFullscreen({ navigationUI: "hide" }) : null;
+  Promise.resolve(req).then(async () => {
+    if (document.fullscreenElement) { try { await navigator.keyboard.lock(); } catch (_) { /* hanya Chrome + localhost/HTTPS */ } }
+  }, () => { /* layar penuh browser ditolak: bar kcgdesk tetap disembunyikan */ });
   if (!touchUI) stage.focus();
 }
-$("fs").onclick = toggleFullscreen;
+function exitFull() {
+  full = false;
+  peek = false;
+  renderFull();
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+function toggleFull() { if (full) exitFull(); else enterFull(); }
+$("fs").onclick = toggleFull;
+$("fsicon").onclick = toggleFull;
 document.addEventListener("fullscreenchange", () => {
-  $("fs").textContent = document.fullscreenElement ? "Keluar layar penuh" : "Layar penuh";
-  if (!document.fullscreenElement) { try { navigator.keyboard.unlock(); } catch (_) {} }
-  requestAnimationFrame(() => { clampView(); applyView(); });
+  if (!document.fullscreenElement) {
+    try { navigator.keyboard.unlock(); } catch (_) {}
+    if (full) exitFull(); // keluar lewat tombol Kembali di HP atau Esc: bar kembali seperti biasa
+  }
+  requestAnimationFrame(relayout);
 });
+
+// Ketuk tombol bulat = munculkan/sembunyikan bar; geser = pindahkan, lalu menempel
+// ke tepi terdekat. Ketukan dibaca dari pointerup (bukan click), supaya tetap
+// terbaca walau browser tidak membuat event click setelah tombol digeser.
+handle.addEventListener("pointerdown", (e) => {
+  if (e.button > 0) return;
+  e.preventDefault(); // jangan curi fokus dari keyboard HP atau dari layar remote
+  try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+  const r = handle.getBoundingClientRect();
+  hdrag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, ox: e.clientX - r.left, oy: e.clientY - r.top, moved: false };
+  wakeHandle();
+});
+handle.addEventListener("pointermove", (e) => {
+  if (!hdrag || e.pointerId !== hdrag.id) return;
+  if (!hdrag.moved) {
+    if (Math.hypot(e.clientX - hdrag.x0, e.clientY - hdrag.y0) < 8) return; // masih dianggap ketukan
+    hdrag.moved = true;
+    handle.classList.add("drag");
+  }
+  const size = handle.offsetWidth;
+  handle.style.left = Math.min(window.innerWidth - size, Math.max(0, e.clientX - hdrag.ox)) + "px";
+  handle.style.top = Math.min(window.innerHeight - size, Math.max(0, e.clientY - hdrag.oy)) + "px";
+  wakeHandle();
+});
+function endHandleDrag(e) {
+  if (!hdrag || e.pointerId !== hdrag.id) return;
+  const moved = hdrag.moved;
+  hdrag = null;
+  if (!moved) {
+    if (e.type === "pointerup") setPeek(!peek);
+    return;
+  }
+  const b = handle.getBoundingClientRect(), r = handleRange();
+  const side = b.left + b.width / 2 < window.innerWidth / 2 ? "l" : "r";
+  const y = r.span > 0 ? clamp01((b.top - r.top) / r.span) : 0;
+  pref.set(handleKey(), side + ":" + y.toFixed(3));
+  handle.classList.remove("drag");
+  placeHandle();
+}
+handle.addEventListener("pointerup", endHandleDrag);
+handle.addEventListener("pointercancel", endHandleDrag);
+// Enter/Spasi saat tombol bulat terpilih (keyboard): click tanpa pointer (detail 0).
+handle.addEventListener("click", (e) => { if (e.detail === 0) setPeek(!peek); });
+handle.addEventListener("contextmenu", (e) => e.preventDefault());
+// Tinggi bar bisa berubah saat dimunculkan (baris Tombol, F1–F12, keyboard HP).
+new ResizeObserver(() => {
+  document.body.style.setProperty("--dock-h", $("dock").offsetHeight + "px");
+  placeHandle();
+}).observe($("dock"));
 
 // Saat tab ditutup/di-reload: kabari agent (beacon bye) supaya pipeline segera berhenti.
 window.addEventListener("pagehide", () => { clearTimeout(retryTimer); teardown(); });
@@ -1415,6 +1585,7 @@ $("stats").hidden = !showStats;
 if (touchUI) { buildKeys(); renderMods(); renderMode(); }
 applyOS();
 renderAV();
+renderFull();
 connect();
 </script>
 </body>
