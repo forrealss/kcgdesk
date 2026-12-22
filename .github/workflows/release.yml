@@ -1,0 +1,58 @@
+name: Rilis
+
+# Push tag versi (mis. v0.2.0): jalankan tes, bangun .deb dan installer Windows,
+# lalu terbitkan di halaman Releases repo ini. Tidak butuh rahasia tambahan;
+# token bawaan GitHub hanya berlaku untuk repo ini selama workflow berjalan.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions: {}
+
+jobs:
+  rilis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write # membuat rilis dan mengunggah paket
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      # Dikunci ke commit, bukan tag yang bisa dipindah: workflow ini menerbitkan installer.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x"
+
+      - name: Tes
+        run: |
+          go vet ./...
+          GOOS=windows go vet ./...
+          go test ./...
+
+      - name: Pasang NSIS
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q nsis
+
+      - name: Bangun paket
+        run: |
+          export VERSION="${TAG#v}"
+          linux/build-deb.sh
+          windows/build.sh
+
+      - name: Terbitkan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${TAG#v}"
+          cat > catatan.md <<CATATAN
+          - **Ubuntu (GNOME, Wayland), 64-bit:** \`kcgdesk_${VERSION}_amd64.deb\`
+          - **Windows 10/11, 64-bit:** \`kcgdesk-setup-${VERSION}.exe\`. Installer belum bertanda tangan digital; kalau SmartScreen muncul, klik **More info → Run anyway**.
+
+          Langkah pemasangan sampai bisa dipakai dari HP: [Cara setup](https://github.com/${GITHUB_REPOSITORY}#cara-setup).
+          CATATAN
+          gh release create "$TAG" "dist/kcgdesk_${VERSION}_amd64.deb" "dist/kcgdesk-setup-${VERSION}.exe" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "kcgdesk $VERSION" --notes-file catatan.md

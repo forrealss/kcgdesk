@@ -8,7 +8,7 @@ Remote desktop sederhana untuk **Ubuntu GNOME di Wayland** dan **Windows 10/11**
 
 ## Download
 
-Unduh versi terbaru di halaman [Releases](https://github.com/rescom-software/kcgdesk/releases/latest):
+Unduh versi terbaru di halaman [Releases](../../releases/latest):
 
 | Untuk | File | Detail |
 |---|---|---|
@@ -138,6 +138,7 @@ Windows (aplikasi tray "kcgdesk.exe", jalan sebagai pengguna yang login)
 | `main.go`, `qr.go` | Flag, alamat + QR code untuk HP, deteksi alamat Tailscale |
 | `web/` | Viewer di browser (dipakai agent dan relay) |
 | `relay/` | **kcgdesk-relay**, server di VPS: HTTPS, signaling, TURN |
+| `.github/workflows/release.yml` | Rilis otomatis: tes, build `.deb` dan installer Windows, lalu terbitkan saat tag versi di-push |
 | `deploy/` | Unit systemd, contoh env, dan konfigurasi nginx untuk VPS |
 
 ## Pasang di Ubuntu (paket .deb)
@@ -179,12 +180,17 @@ Hasilnya `dist/kcgdesk_0.1.0_amd64.deb` (pakai `ARCH=arm64` untuk laptop ARM). C
 
 ### Menerbitkan rilis
 
-Build kedua paket, lalu unggah ke GitHub Releases. Butuh [GitHub CLI](https://cli.github.com): `sudo apt install gh`, lalu `gh auth login`.
+Push tag versi. GitHub Actions (`.github/workflows/release.yml`) lalu menjalankan tes, membangun `.deb` dan installer Windows, dan menerbitkannya di halaman Releases repo itu:
 
 ```bash
-VERSION=0.1.0 linux/build-deb.sh
-VERSION=0.1.0 windows/build.sh
-gh release create v0.1.0 dist/kcgdesk_0.1.0_amd64.deb dist/kcgdesk-setup-0.1.0.exe --title "kcgdesk 0.1.0"
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+Nomor versi paket diambil dari tag, dan prosesnya terlihat di tab **Actions**. Kalau Actions dimatikan di repo itu, build sendiri lalu unggah dengan [GitHub CLI](https://cli.github.com):
+
+```bash
+gh release create v0.2.0 dist/kcgdesk_0.2.0_amd64.deb dist/kcgdesk-setup-0.2.0.exe --title "kcgdesk 0.2.0"
 ```
 
 ## Kebutuhan

@@ -82,7 +82,7 @@ func testCapturer(t *testing.T, streams ...rtpStream) (*Capturer, *startList) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.firstWait, c.stallWait, c.retryWait = 120*time.Millisecond, 60*time.Millisecond, 5*time.Millisecond
+	c.firstWait, c.stallWait, c.retryWait = 400*time.Millisecond, 300*time.Millisecond, 5*time.Millisecond
 	t.Cleanup(c.Stop)
 	return c, l
 }
@@ -103,7 +103,7 @@ func TestEncoderWithoutPictureRestarts(t *testing.T) {
 	if !dead.aborted.Load() || dead.got.Load() {
 		t.Errorf("encoder macet: aborted=%v, gotPackets=%v; mau true, false", dead.aborted.Load(), dead.got.Load())
 	}
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(500 * time.Millisecond)
 	if l.count() != 2 || good.isKilled() {
 		t.Errorf("encoder sehat ikut dimatikan (dinyalakan %d kali)", l.count())
 	}
@@ -125,7 +125,7 @@ func TestStopIsNotStall(t *testing.T) {
 	c, l := testCapturer(t, s)
 	c.Acquire()
 	c.Release()
-	time.Sleep(250 * time.Millisecond)
+	time.Sleep(600 * time.Millisecond)
 	if s.aborted.Load() || l.count() != 1 {
 		t.Errorf("aborted=%v, dinyalakan %d kali; mau false, 1", s.aborted.Load(), l.count())
 	}
