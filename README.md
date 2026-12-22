@@ -8,12 +8,12 @@ Remote desktop sederhana untuk **Ubuntu GNOME di Wayland** dan **Windows 10/11**
 
 ## Download
 
-Unduh versi terbaru di halaman [Releases](../../releases/latest):
+Versi terbaru: **0.1.0**. Klik nama file untuk mengunduh; semua versi ada di halaman [Releases](../../releases).
 
 | Untuk | File | Detail |
 |---|---|---|
-| Ubuntu (GNOME, Wayland), 64-bit | `kcgdesk_<versi>_amd64.deb` | [Paket .deb](#pasang-di-ubuntu-paket-deb) |
-| Windows 10/11, 64-bit | `kcgdesk-setup-<versi>.exe` | [Versi Windows](#versi-windows) |
+| Ubuntu (GNOME, Wayland), 64-bit | [`kcgdesk_0.1.0_amd64.deb`](../../releases/download/v0.1.0/kcgdesk_0.1.0_amd64.deb) | [Paket .deb](#pasang-di-ubuntu-paket-deb) |
+| Windows 10/11, 64-bit | [`kcgdesk-setup-0.1.0.exe`](../../releases/download/v0.1.0/kcgdesk-setup-0.1.0.exe) | [Versi Windows](#versi-windows) |
 
 Langkah dari pasang sampai bisa dipakai dari HP ada di [Cara setup](#cara-setup). Kalau repositori ini privat, halaman Releases hanya bisa dibuka akun GitHub yang punya akses ke repositori.
 
@@ -180,7 +180,7 @@ Hasilnya `dist/kcgdesk_0.1.0_amd64.deb` (pakai `ARCH=arm64` untuk laptop ARM). C
 
 ### Menerbitkan rilis
 
-Push tag versi. GitHub Actions (`.github/workflows/release.yml`) lalu menjalankan tes, membangun `.deb` dan installer Windows, dan menerbitkannya di halaman Releases repo itu:
+Ganti dulu nomor versi lama di README ini dengan yang baru lalu commit, kemudian push tag versinya. GitHub Actions (`.github/workflows/release.yml`) lalu menjalankan tes, membangun `.deb` dan installer Windows, dan menerbitkannya di halaman Releases repo itu:
 
 ```bash
 git tag v0.2.0
@@ -423,7 +423,7 @@ Perilaku saat GNOME menutup sesi yang sedang berjalan:
 
 ## Versi Windows
 
-kcgdesk untuk Windows 10/11 (64-bit) berupa **aplikasi di system tray** dengan installer `kcgdesk-setup-<versi>.exe`. Viewer-nya sama persis: browser di HP lewat Tailscale, wajib password.
+kcgdesk untuk Windows 10/11 (64-bit) berupa **aplikasi di system tray** dengan installer `kcgdesk-setup-0.1.0.exe`. Viewer-nya sama persis: browser di HP lewat Tailscale, wajib password.
 
 ### Pasang
 
