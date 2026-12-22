@@ -108,39 +108,6 @@ Windows (aplikasi tray "kcgdesk.exe", jalan sebagai pengguna yang login)
   SendInput (mouse, keyboard, teks Unicode) ◄─────────────────────────── data channel WebRTC
 ```
 
-| File | Isi |
-|---|---|
-| `desktop.go` | Antarmuka layar + input yang diisi per OS (portal di Linux, SendInput di Windows) |
-| `portal.go` | Linux: sesi portal (D-Bus): CreateSession → SelectDevices → SelectSources → Start, restore token, injeksi input |
-| `capture.go` | Menjalankan proses encoder selama ada viewer dan meneruskan paket RTP ke WebRTC (nomor urut disambung antar-proses). Encoder yang macet dinyalakan ulang |
-| `capture_linux.go` | Linux: pipeline GStreamer (PipeWire → VA-API/openh264 → RTP lewat pipe) |
-| `ffmpeg.go` | Windows: perintah FFmpeg (ddagrab/gdigrab, pilihan encoder, uji encoder), RTP lewat UDP lokal |
-| `input.go` | Menerjemahkan pesan input dari browser ke keycode evdev / teks |
-| `agent.go` | Port viewer, WebRTC (hanya Tailscale), dan capture; dipakai kedua OS |
-| `main_linux.go`, `main_windows.go` | Alur program per OS: layanan systemd di Linux, aplikasi tray di Windows |
-| `control.go`, `web/control.html` | Windows: panel pengaturan lokal (127.0.0.1) yang dibuka dari ikon tray |
-| `*_windows.go`, `wintypes.go` | Windows: SendInput, deteksi layar terkunci, ikon tray, autostart, job object FFmpeg |
-| `windows/` | Installer NSIS, skrip build, ikon (`windows/icons/gen.go`) |
-| `viewer.go` | Satu koneksi WebRTC per viewer; HTTP `/config`, `/offer`, `/bye` untuk jalur LAN |
-| `audio.go` | Suara laptop ke viewer dan mic HP ke laptop: track Opus, tombol nyala/mati, hanya satu HP yang didengar |
-| `audio_linux.go` | Linux: penangkap suara (GStreamer) dan mic virtual "Mic HP (kcgdesk)" (PipeWire module-rtp-source) |
-| `clipboard.go` | Clipboard teks HP ↔ komputer: pesan di data channel, batas ukuran, Tempel (Ctrl+V) |
-| `notice_linux.go` | Linux: notifikasi "Nyalakan lagi" setelah berbagi layar dihentikan dari GNOME |
-| `portal_clipboard.go`, `clipboard_windows.go` | Clipboard per OS: portal GNOME (`RequestClipboard`, `SelectionRead`/`SelectionWrite`) dan Win32 |
-| `tlsmux.go` | HTTP dan HTTPS di port yang sama (HTTPS dibutuhkan browser untuk mic), sertifikat buatan sendiri |
-| `quality.go` | Preset kualitas (hemat/seimbang/tajam) yang dipilih dari viewer |
-| `auth.go` | Token atau password (bcrypt), pembatas tebakan, `-set-password` |
-| `status.go` | File status + QR (SVG) untuk aplikasi kcgdesk di laptop |
-| `sharing.go` | Berbagi layar on-demand: sesi portal dibuka saat ada viewer, ditutup setelah viewer terakhir pergi |
-| `ui/` | Aplikasi kcgdesk di laptop (hidup/mati, otomatis saat login, QR, password) + installer menu |
-| `linux/` | Paket .deb Ubuntu: layanan systemd untuk lokasi sistem dan skrip build |
-| `relay_client.go` | Mode internet: koneksi WebSocket keluar ke kcgdesk-relay di VPS |
-| `main.go`, `qr.go` | Flag, alamat + QR code untuk HP, deteksi alamat Tailscale |
-| `web/` | Viewer di browser (dipakai agent dan relay) |
-| `relay/` | **kcgdesk-relay**, server di VPS: HTTPS, signaling, TURN |
-| `.github/workflows/release.yml` | Rilis otomatis: tes, build `.deb` dan installer Windows, lalu terbitkan saat tag versi di-push |
-| `deploy/` | Unit systemd, contoh env, dan konfigurasi nginx untuk VPS |
-
 ## Pasang di Ubuntu (paket .deb)
 
 Langkah pemasangan dan pengaturannya ada di [Cara setup](#cara-setup). Bagian ini berisi detail paketnya.
