@@ -40,6 +40,13 @@ func run(o options) {
 		return
 	}
 
+	if o.stoppedNotice != "" {
+		if err := stoppedNotice(o.stoppedNotice); err != nil {
+			log.Fatalf("notifikasi: %v", err)
+		}
+		return
+	}
+
 	token := o.token
 	if token == "" {
 		token = os.Getenv("DESK_TOKEN")
@@ -113,6 +120,7 @@ func run(o options) {
 		log.Fatal(err)
 	}
 	printEndpoints(eps, addr, linkSecret)
+	go clearNotice()
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
@@ -135,8 +143,12 @@ loop:
 				continue
 			}
 			// Tombol Stop di indikator: hormati orang di depan laptop. Keluar
-			// dengan kode 0 supaya systemd tidak menyalakan ulang.
-			log.Println("berbagi layar dihentikan dari GNOME; kcgdesk berhenti (tidak dinyalakan ulang)")
+			// dengan kode 0 supaya systemd tidak menyalakan ulang. Stop di GNOME
+			// menghentikan semua berbagi layar, jadi mungkin yang dimaksud
+			// aplikasi lain: tawarkan menyalakan lagi, dan kabari HP.
+			log.Println("berbagi layar dihentikan dari GNOME; kcgdesk berhenti (nyalakan lagi lewat notifikasi atau aplikasi kcgdesk)")
+			a.AnnounceStop()
+			offerRestart()
 			break loop
 		}
 	}

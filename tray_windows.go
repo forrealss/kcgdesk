@@ -232,6 +232,16 @@ func (t *tray) post() {
 	}
 }
 
+// Window: jendela tersembunyi milik ikon; 0 kalau belum dibuat.
+func (t *tray) Window() uintptr {
+	select {
+	case <-t.ready:
+		return t.hwnd
+	default:
+		return 0
+	}
+}
+
 // SetState mengganti ikon (active = sedang di-remote) dan tooltip.
 func (t *tray) SetState(active bool, tip string) {
 	t.mu.Lock()

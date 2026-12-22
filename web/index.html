@@ -272,6 +272,7 @@ function showMessage(text, spinner = true) {
 function hideOverlay() { overlay.hidden = true; }
 
 function askPassword(reason) {
+  wantConn = false;
   overlay.innerHTML = `<div class="card">
       <strong>Masukkan password</strong>
       <p></p>
@@ -505,6 +506,7 @@ function teardown(logout = false) {
 // ikut dibuang (kecuali dicentang "Ingat di perangkat ini"), jadi masuk lagi
 // perlu password.
 function logout() {
+  wantConn = false;
   clearTimeout(retryTimer);
   connectGen++; // batalkan sambungan yang mungkin sedang berjalan
   ime.blur();
@@ -525,10 +527,89 @@ function logout() {
   setStatus("Keluar", "bad");
 }
 
-function scheduleRetry(ms = 2500) {
+function scheduleRetry(ms) {
   clearTimeout(retryTimer);
-  retryTimer = setTimeout(() => { if (!pc || pc.connectionState !== "connected") connect(); }, ms);
+  retryTimer = setTimeout(() => {
+    // Halaman tidak dilihat: jangan membagikan layar dan memakai kuota percuma.
+    // Dilanjutkan begitu halaman dibuka (visibilitychange).
+    if (document.hidden && !av.audio.want && !av.mic.want) { retryHeld = true; return; }
+    if (!pc || pc.connectionState !== "connected") connect();
+  }, ms);
 }
+
+// fetch dengan batas waktu: jaringan HP yang baru bangun bisa menggantung lama.
+async function ask(path, opts, ms) {
+  try {
+    return await fetch(path, { ...opts, signal: AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined });
+  } catch (_) {
+    const viaTailscale = /^100\.|\.ts\.net$/.test(location.hostname);
+    const err = new Error(cap1(deviceName()) + " tidak bisa dijangkau. Pastikan " + deviceName() + " menyala, kcgdesk aktif, dan " +
+      (viaTailscale ? "Tailscale di perangkat ini tersambung." : "perangkat ini tersambung ke jaringan."));
+    err.away = true;
+    throw err;
+  }
+}
+function connectFailed(err) {
+  setStatus("Tidak tersambung", "bad");
+  showMessage((stoppedNote || (err.away ? err.message : "Gagal tersambung: " + err.message + ".")) + " Mencoba lagi…");
+  scheduleRetry(Date.now() < fastRetryUntil ? 700 : 3000);
+}
+
+// ---------- HP dibuka lagi ----------
+// Layar HP mati = halaman ini berhenti. Agent memutus viewer yang hening ±11
+// detik (newWebRTCAPI: 3 + 8 detik), sedangkan browser baru sadar ±5 detik
+// setelah HP dibuka, dan selama itu gambarnya membeku. Jadi begitu halaman
+// terlihat lagi, koneksi langsung dicek; kalau gambar tidak mengalir, sambung ulang.
+const AGENT_GIVES_UP = 11000;
+let wantConn = false;       // pengguna ingin tersambung (bukan di form password atau sudah Keluar)
+let connectAt = 0;          // kapan connect() terakhir dimulai
+let fastRetryUntil = 0;     // sesaat setelah HP dibuka, percobaan dibuat lebih rapat
+let stoppedNote = "";       // berbagi layar dihentikan dari laptop (pesan "stopped")
+let retryHeld = false;      // percobaan ditahan karena halaman tidak dilihat
+let lastTick = Date.now(), slept = 0, checking = false;
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Gambar yang sudah tampil. Bukan jumlah paket: setelah ada paket yang hilang,
+// paket tetap masuk tapi gambarnya membeku sampai keyframe berikutnya.
+async function shownFrames(conn) {
+  let n = 0;
+  (await conn.getStats()).forEach((r) => { if (r.type === "inbound-rtp" && r.kind === "video") n = r.framesDecoded || 0; });
+  return n;
+}
+// gap: berapa lama halaman ini berhenti (ms).
+async function checkAlive(gap) {
+  if (!wantConn || checking || document.hidden || Date.now() - connectAt < 3000) return;
+  checking = true;
+  try {
+    const conn = pc, st = conn ? conn.connectionState : "closed";
+    if (gap < AGENT_GIVES_UP) {
+      if ((st === "new" || st === "connecting") && Date.now() - connectAt < 25000) return; // sedang menyambung
+      if (st === "connected") {
+        await pause(250); // paket yang tertahan selama tidur masuk sekaligus; jangan dihitung
+        const before = await shownFrames(conn);
+        await pause(400);
+        if (pc !== conn || await shownFrames(conn) > before) return; // gambar masih mengalir
+      }
+    }
+    if (!wantConn || document.hidden) return;
+    fastRetryUntil = Date.now() + 15000;
+    connect();
+  } finally { checking = false; }
+}
+setInterval(() => {
+  const now = Date.now(), gap = now - lastTick;
+  lastTick = now;
+  if (gap < 3000) return;
+  if (document.hidden) slept = Math.max(slept, gap); else checkAlive(gap);
+}, 1000);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  const gap = Math.max(slept, Date.now() - lastTick);
+  slept = 0;
+  if (retryHeld && wantConn) { fastRetryUntil = Date.now() + 15000; connect(); } else checkAlive(gap);
+});
+window.addEventListener("pageshow", (e) => { if (e.persisted) checkAlive(AGENT_GIVES_UP); });
+window.addEventListener("online", () => { if (!pc || pc.connectionState !== "connected") checkAlive(AGENT_GIVES_UP); });
 
 function waitIce(conn) {
   if (conn.iceGatheringState === "complete") return Promise.resolve();
@@ -544,23 +625,24 @@ async function connect() {
   clearTimeout(retryTimer);
   teardown();
   if (!secret) { askPassword(); return; }
+  wantConn = true;
+  retryHeld = false;
+  connectAt = Date.now();
   setStatus("Menghubungkan…", "wait");
-  showMessage("Menghubungkan ke agent…");
+  showMessage(stoppedNote ? stoppedNote + " Mencoba lagi…" : "Menghubungkan ke agent…");
   const gen = ++connectGen;
 
   // Server STUN/TURN: kosong di LAN; lewat relay berisi TURN di VPS.
   let iceServers = [];
   try {
-    const res = await fetch("config", { headers: { "Authorization": "Bearer " + secret } });
+    const res = await ask("config", { headers: { "Authorization": "Bearer " + secret } }, 5000);
     if (gen !== connectGen) return;
     if (res.status === 401 || res.status === 429) { await rejected(res); return; }
     if (!res.ok) throw new Error((await res.text()).trim() || res.statusText);
     iceServers = (await res.json()).iceServers || [];
   } catch (err) {
     if (gen !== connectGen) return;
-    setStatus("Gagal: " + err.message, "bad");
-    showMessage("Gagal tersambung: " + err.message + ". Mencoba lagi…");
-    scheduleRetry(3000);
+    connectFailed(err);
     return;
   }
   if (gen !== connectGen) return;
@@ -591,6 +673,13 @@ async function connect() {
     if (m.t === "q") { quality = m.p; if (sheetName === "quality" || sheetName === "menu") openSheet(sheetName); }
     if (m.t === "size" || m.t === "audio" || m.t === "mic") avMessage(m);
     if (m.t === "clip") clipMessage(m);
+    if (m.t === "stopped") { // Stop ditekan di laptop, jadi kcgdesk di sana berhenti
+      stoppedNote = "Berbagi layar dihentikan dari " + deviceName() + ". Untuk melanjutkan, klik Nyalakan lagi di notifikasi kcgdesk pada " + deviceName() + ".";
+      teardown();
+      setStatus("Dihentikan dari " + deviceName(), "bad");
+      showMessage(stoppedNote + " Mencoba lagi…");
+      scheduleRetry(3000);
+    }
   };
   conn.ontrack = (e) => {
     if (e.track.kind === "audio") {
@@ -607,12 +696,14 @@ async function connect() {
     const st = conn.connectionState;
     if (st === "connected") {
       setStatus("Terhubung", "ok");
+      stoppedNote = "";
+      slept = 0;
       if (!video.videoWidth) showMessage("Menunggu gambar pertama…");
       startStats();
     } else if (st === "disconnected" || st === "failed" || st === "closed") {
       setStatus("Terputus, mencoba lagi…", "bad");
       showMessage("Koneksi terputus. Mencoba lagi…");
-      scheduleRetry(st === "disconnected" ? 4000 : 1500);
+      scheduleRetry(1000); // browser baru menyatakan putus setelah ±5 detik hening
     }
   };
 
@@ -621,11 +712,11 @@ async function connect() {
     try { await conn.setLocalDescription({ type: "offer", sdp: stereoOpus(offer.sdp) }); }
     catch (_) { await conn.setLocalDescription(offer); } // browser menolak SDP yang diubah: suara jadi mono
     await waitIce(conn);
-    const res = await fetch("offer", {
+    const res = await ask("offer", { // agent bisa butuh ±20 detik untuk membuka sesi berbagi layar
       method: "POST",
       headers: { "Authorization": "Bearer " + secret, "Content-Type": "application/json" },
       body: JSON.stringify(conn.localDescription),
-    });
+    }, 30000);
     if (pc !== conn) return;
     if (res.status === 401 || res.status === 429) { teardown(); await rejected(res); return; }
     if (!res.ok) throw new Error((await res.text()).trim() || res.statusText);
@@ -635,9 +726,7 @@ async function connect() {
     await conn.setRemoteDescription({ type: answer.type, sdp: answer.sdp });
   } catch (err) {
     if (pc !== conn) return;
-    setStatus("Gagal: " + err.message, "bad");
-    showMessage("Gagal tersambung: " + err.message + ". Mencoba lagi…");
-    scheduleRetry(3000);
+    connectFailed(err);
   }
 }
 
@@ -648,7 +737,13 @@ video.addEventListener("resize", () => {
 });
 
 // ---------- statistik ----------
-function startStats() { stopStats(); lastStats = null; statsTimer = setInterval(updateStats, 1000); }
+let rxPackets = 0, rxAt = 0, rxStuck = false; // paket video terakhir yang masuk
+function startStats() {
+  stopStats();
+  lastStats = null;
+  rxPackets = 0; rxStuck = false;
+  statsTimer = setInterval(updateStats, 1000);
+}
 function stopStats() {
   clearInterval(statsTimer);
   statsTimer = 0;
@@ -674,6 +769,10 @@ async function updateStats() {
   if (io) countUsage(conn, (io.bytesReceived || 0) + (io.bytesSent || 0));
   const parts = [];
   if (v) {
+    // Gambar berhenti tapi koneksi belum dinyatakan putus: jangan tetap tertulis "Terhubung".
+    if (v.packetsReceived !== rxPackets) { rxPackets = v.packetsReceived; rxAt = Date.now(); }
+    const stuck = rxPackets > 0 && Date.now() - rxAt > 1500;
+    if (stuck !== rxStuck) { rxStuck = stuck; setStatus(stuck ? "Menunggu gambar…" : "Terhubung", stuck ? "wait" : "ok"); }
     if (v.frameWidth) parts.push(`${v.frameWidth}×${v.frameHeight}`);
     if (v.framesPerSecond != null) parts.push(`${Math.round(v.framesPerSecond)} fps`);
     if (lastStats) {

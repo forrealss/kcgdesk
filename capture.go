@@ -30,6 +30,7 @@ type encodeParams struct {
 type rtpStream interface {
 	Next() ([]byte, error)      // paket RTP berikutnya; error kalau proses sudah selesai
 	Kill()                      // hentikan proses (disengaja)
+	Abort()                     // hentikan proses yang macet; dihitung sebagai kegagalan proses itu
 	Wait(gotPackets bool) error // tunggu proses selesai; dipanggil sekali setelah Next gagal
 	Desc() string               // keterangan untuk log
 }
@@ -54,6 +55,11 @@ type Capturer struct {
 	gen     int // naik setiap start/stop; pipeline lama tahu dirinya sudah usang
 	proc    rtpStream
 	stopped bool // agent berhenti; jangan nyalakan pipeline lagi
+	noFrame int  // pipeline berturut-turut yang berakhir tanpa satu gambar pun
+
+	// Batas tunggu sebelum encoder dianggap macet, dan jeda sebelum dinyalakan
+	// ulang (lihat watch dan pump).
+	firstWait, stallWait, retryWait time.Duration
 
 	// Kesinambungan RTP antar-pipeline. Setiap proses encoder memulai nomor
 	// urut dan timestamp dari angka acak; kalau diteruskan apa adanya, browser
@@ -71,7 +77,8 @@ func NewCapturer(desk desktop, track *webrtc.TrackLocalStaticRTP, starter encode
 	if err := checkFPS(fps); err != nil {
 		return nil, err
 	}
-	return &Capturer{desk: desk, track: track, starter: starter, bitrate: kbps, fps: fps}, nil
+	return &Capturer{desk: desk, track: track, starter: starter, bitrate: kbps, fps: fps,
+		firstWait: firstFrameWait, stallWait: 3 * time.Second, retryWait: time.Second}, nil
 }
 
 func checkFPS(fps int) error {
@@ -167,7 +174,7 @@ func (c *Capturer) startLocked() {
 	proc, err := c.starter.Start(encodeParams{Kbps: c.bitrate, FPS: c.fps, OutW: outW, OutH: outH})
 	if err != nil {
 		log.Printf("capture: %v", err)
-		go c.retry(gen)
+		go c.retry(gen, c.retryWait)
 		return
 	}
 	c.proc = proc
@@ -189,6 +196,7 @@ func (c *Capturer) stopLocked() {
 // killLocked mematikan pipeline yang sedang jalan; true kalau memang ada.
 func (c *Capturer) killLocked() bool {
 	c.gen++
+	c.noFrame = 0
 	running := c.proc != nil
 	if running {
 		c.proc.Kill()
@@ -197,10 +205,48 @@ func (c *Capturer) killLocked() bool {
 	return running
 }
 
+// stallWatch mencatat kapan paket video terakhir keluar dari encoder.
+type stallWatch struct {
+	start time.Time
+	last  atomic.Int64 // jarak dari start; 0 = belum ada paket
+	done  chan struct{}
+	err   atomic.Pointer[error] // diisi kalau encoder dihentikan karena macet
+}
+
+func (w *stallWatch) seen() { w.last.Store(int64(time.Since(w.start)) | 1) }
+
+// watch menghentikan encoder yang hidup tapi tidak mengirim gambar, supaya
+// pump menyalakannya lagi. Encoder yang sehat selalu mengirim paket, juga saat
+// layar diam (frame terakhir diulang), jadi hening = macet.
+func (c *Capturer) watch(w *stallWatch, proc rtpStream) {
+	t := time.NewTicker(c.stallWait / 6)
+	defer t.Stop()
+	for {
+		select {
+		case <-w.done:
+			return
+		case <-t.C:
+		}
+		last := time.Duration(w.last.Load())
+		limit := c.stallWait
+		if last == 0 {
+			limit = c.firstWait
+		}
+		if time.Since(w.start)-last >= limit {
+			err := fmt.Errorf("macet: tidak ada gambar selama %s", limit)
+			w.err.Store(&err)
+			proc.Abort()
+			return
+		}
+	}
+}
+
 func (c *Capturer) pump(gen int, proc rtpStream) {
 	var warned, gotFirst bool
 	var seqOff uint16
 	var tsOff uint32
+	w := &stallWatch{start: time.Now(), done: make(chan struct{})}
+	go c.watch(w, proc)
 	for {
 		buf, err := proc.Next()
 		if err != nil {
@@ -210,8 +256,9 @@ func (c *Capturer) pump(gen int, proc rtpStream) {
 		if err := pkt.Unmarshal(buf); err != nil || pkt.PayloadType != rtpPayloadType {
 			continue // bukan paket video (mis. RTCP)
 		}
-		if c.active.Load() != int64(gen) {
-			continue // sisa paket pipeline lama yang sudah diganti
+		w.seen()
+		if c.active.Load() != int64(gen) || w.err.Load() != nil {
+			continue // sisa paket pipeline lama yang sudah diganti atau dinyatakan macet
 		}
 		c.rtpMu.Lock()
 		if !gotFirst {
@@ -232,20 +279,32 @@ func (c *Capturer) pump(gen int, proc rtpStream) {
 			warned = true
 		}
 	}
+	close(w.done)
 	err := proc.Wait(gotFirst)
+	if stalled := w.err.Load(); stalled != nil {
+		err = *stalled
+	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if gen != c.gen {
 		return // sengaja dihentikan
 	}
-	log.Printf("capture: encoder berhenti (%v), mulai ulang dalam 1 detik", err)
+	// Terus gagal tanpa satu gambar pun: jeda makin panjang (1, 2, 4, 8 detik).
+	if gotFirst {
+		c.noFrame = 0
+	}
+	delay := c.retryWait << c.noFrame
+	if !gotFirst && c.noFrame < 3 {
+		c.noFrame++
+	}
+	log.Printf("capture: encoder berhenti (%v), mulai ulang dalam %s", err, delay)
 	c.proc = nil
-	go c.retry(gen)
+	go c.retry(gen, delay)
 }
 
-func (c *Capturer) retry(gen int) {
-	time.Sleep(time.Second)
+func (c *Capturer) retry(gen int, delay time.Duration) {
+	time.Sleep(delay)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if gen != c.gen || c.viewers == 0 {

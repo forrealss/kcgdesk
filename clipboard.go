@@ -108,6 +108,11 @@ func limitClip(s string) (string, bool) {
 	return s[:cut], true
 }
 
+// Baris baru di clipboard Windows (CF_UNICODETEXT) ditulis CR-LF; di HP dan
+// Linux cukup LF.
+func toLF(s string) string   { return strings.ReplaceAll(s, "\r\n", "\n") }
+func toCRLF(s string) string { return strings.ReplaceAll(toLF(s), "\n", "\r\n") }
+
 // textMimes: jenis isi teks yang ditawarkan saat clipboard laptop diisi dari
 // HP, sekaligus urutan pilihan saat membaca clipboard laptop.
 var textMimes = []string{"text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"}
@@ -163,20 +168,11 @@ func (s *server) computerClip(c clipText, init bool) {
 		s.mu.Unlock()
 		return
 	}
-	msg := clipMessage(c, init)
 	s.mu.Lock()
-	cc := c
-	s.lastClip = &cc
-	chans := make([]*webrtc.DataChannel, 0, len(s.chans))
-	for _, dc := range s.chans {
-		chans = append(chans, dc)
-	}
+	s.lastClip = &c
 	s.mu.Unlock()
-	for _, dc := range chans {
-		_ = dc.SendText(msg)
-	}
-	if !init && len(chans) > 0 {
-		log.Printf("clipboard: komputer menyalin teks (%d byte), dikirim ke %d viewer", len(c.Text), len(chans))
+	if n := s.broadcast(clipMessage(c, init)); !init && n > 0 {
+		log.Printf("clipboard: komputer menyalin teks (%d byte), dikirim ke %d viewer", len(c.Text), n)
 	}
 }
 

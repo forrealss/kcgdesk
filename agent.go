@@ -138,6 +138,14 @@ func viewerTLS(certDir string, addr net.Addr) *tls.Config {
 	return cfg
 }
 
+// AnnounceStop mengabari viewer bahwa berbagi layar dihentikan dari komputer
+// ini, supaya HP menampilkan sebabnya, bukan sekadar "terputus".
+func (a *viewerAgent) AnnounceStop() {
+	if a.srv.broadcast(`{"t":"stopped"}`) > 0 {
+		time.Sleep(300 * time.Millisecond) // beri waktu terkirim sebelum koneksi ditutup
+	}
+}
+
 // DisconnectAll memutus semua viewer tanpa mematikan agent.
 func (a *viewerAgent) DisconnectAll() { a.srv.closeAllViewers() }
 

@@ -67,6 +67,7 @@ Setelah kcgdesk menyala, alamat dan QR untuk HP muncul di aplikasi (Ubuntu) atau
 2. Scan QR tadi dengan kamera HP dan buka alamatnya di **Chrome**, atau ketik alamatnya (`http://100.x.y.z:8090/`).
 3. Masukkan password, lalu **Masuk**. Centang **Ingat di perangkat ini** hanya di HP pribadi.
 4. Layar laptop atau PC muncul. Tombol paling kiri di bar bawah memilih mode kontrol (Touchpad, Mouse, atau Sentuh), lihat [Kontrol](#kontrol). Supaya gambarnya lebih besar, putar HP ke landscape dan ketuk ikon layar penuh (empat sudut) di bar atas; ketuk tombol bulat untuk memunculkan bar lagi. Lihat [Layar penuh](#layar-penuh).
+5. Kalau HP sempat terkunci, buka lagi halamannya: kcgdesk langsung menyambung ulang sendiri.
 
 <p align="center">
   <img src="docs/img/viewer-hp.png" width="760" alt="Tiga layar HP: halaman masukkan password, layar laptop tampil di HP, dan Menu berisi suara, mic, dan kualitas gambar">
@@ -111,7 +112,7 @@ Windows (aplikasi tray "kcgdesk.exe", jalan sebagai pengguna yang login)
 |---|---|
 | `desktop.go` | Antarmuka layar + input yang diisi per OS (portal di Linux, SendInput di Windows) |
 | `portal.go` | Linux: sesi portal (D-Bus): CreateSession → SelectDevices → SelectSources → Start, restore token, injeksi input |
-| `capture.go` | Menjalankan proses encoder selama ada viewer dan meneruskan paket RTP ke WebRTC (nomor urut disambung antar-proses) |
+| `capture.go` | Menjalankan proses encoder selama ada viewer dan meneruskan paket RTP ke WebRTC (nomor urut disambung antar-proses). Encoder yang macet dinyalakan ulang |
 | `capture_linux.go` | Linux: pipeline GStreamer (PipeWire → VA-API/openh264 → RTP lewat pipe) |
 | `ffmpeg.go` | Windows: perintah FFmpeg (ddagrab/gdigrab, pilihan encoder, uji encoder), RTP lewat UDP lokal |
 | `input.go` | Menerjemahkan pesan input dari browser ke keycode evdev / teks |
@@ -124,6 +125,7 @@ Windows (aplikasi tray "kcgdesk.exe", jalan sebagai pengguna yang login)
 | `audio.go` | Suara laptop ke viewer dan mic HP ke laptop: track Opus, tombol nyala/mati, hanya satu HP yang didengar |
 | `audio_linux.go` | Linux: penangkap suara (GStreamer) dan mic virtual "Mic HP (kcgdesk)" (PipeWire module-rtp-source) |
 | `clipboard.go` | Clipboard teks HP ↔ komputer: pesan di data channel, batas ukuran, Tempel (Ctrl+V) |
+| `notice_linux.go` | Linux: notifikasi "Nyalakan lagi" setelah berbagi layar dihentikan dari GNOME |
 | `portal_clipboard.go`, `clipboard_windows.go` | Clipboard per OS: portal GNOME (`RequestClipboard`, `SelectionRead`/`SelectionWrite`) dan Win32 |
 | `tlsmux.go` | HTTP dan HTTPS di port yang sama (HTTPS dibutuhkan browser untuk mic), sertifikat buatan sendiri |
 | `quality.go` | Preset kualitas (hemat/seimbang/tajam) yang dipilih dari viewer |
@@ -282,7 +284,7 @@ Satu gestur menjalankan satu aksi, dan di HP muncul keterangan aksinya. Scroll m
 | `-addr` | `:8090` | Alamat HTTP. `tailscale:8090` = hanya bisa diakses lewat Tailscale (HTTP dan video); `127.0.0.1:8090` = hanya dari laptop/proxy. |
 | `-token` | acak | Token akses. Bisa juga diisi lewat env `DESK_TOKEN`. |
 | `-encoder` | `auto` | `auto` = VA-API kalau GPU bisa, selain itu openh264; `va` = GPU (VA-API); `openh264` = CPU |
-| `-bitrate` | `8000` | Bitrate maksimum (kbps) |
+| `-bitrate` | `8000` | Bitrate maksimum (kbps). Layar yang diam memakai jauh lebih sedikit |
 | `-fps` | `30` | Batas frame per detik (layar 144 Hz tidak perlu dikirim 144 fps) |
 | `-relay` | `$DESK_RELAY_URL` | URL kcgdesk-relay, mis. `wss://kcgdesk.domainmu.com/agent`; kuncinya di env `DESK_RELAY_KEY` |
 | `-reset` | | Lupakan izin tersimpan dan tampilkan dialog GNOME lagi |
@@ -323,7 +325,9 @@ Teks yang disalin bisa dibawa antara HP dan laptop, dua arah (hanya teks, maksim
 - **Hari ini**: disimpan di browser HP, mulai dari nol setiap ganti hari.
 - **Sekarang**: kecepatan saat ini dan perkiraan per jam dengan kualitas gambar yang sedang dipakai.
 
-Angkanya dihitung dari koneksi kcgdesk (video, suara, mic, dan input). Hitungan operator bisa sedikit lebih besar karena tambahan dari Tailscale tidak terhitung. Untuk menghemat kuota, pilih kualitas **Hemat data**.
+Angkanya dihitung dari koneksi kcgdesk (video, suara, mic, dan input). Hitungan operator bisa sedikit lebih besar karena tambahan dari Tailscale tidak terhitung.
+
+Layar yang diam memakai ±0,2–0,4 GB per jam (diukur dengan layar penuh teks di GPU AMD). Kalau layarnya terus bergerak, misalnya memutar video, pemakaiannya mendekati batas kualitasnya: **Hemat data** ±0,7 GB, **Seimbang** ±1,8 GB, dan **Tajam** ±4,5 GB per jam.
 
 ### Suara dan mic
 
@@ -403,10 +407,11 @@ kcgdesk tidak membagikan layar terus-menerus. Indikator "berbagi layar" di top b
 - **Saat kcgdesk menyala** (biasanya tepat setelah login), izin dicek sekali: sesi dibuka lalu langsung ditutup, sehingga indikator hanya berkedip sekejap. Kalau izin belum ada atau sudah tidak berlaku, dialog izin GNOME muncul saat itu, selagi kamu ada di depan laptop.
 - **Saat ada yang tersambung**, sesi dibuka lewat restore token: tanpa dialog, dan hanya butuh sepersekian detik.
 - **±10 detik setelah orang terakhir putus**, sesi ditutup dan indikator hilang. Jeda ini supaya sambung ulang singkat (ganti kualitas, sinyal sempat putus) tidak membuka sesi baru.
+- **Saat HP terkunci**, halaman viewer berhenti dan kcgdesk memutusnya setelah ±11 detik tanpa kabar, jadi layar tidak terus dibagikan. Begitu halamannya dibuka lagi, viewer langsung menyambung ulang. Selama halaman tidak dilihat, viewer tidak menyambung ulang sendiri, kecuali Suara atau Mic sedang nyala.
 
 Perilaku saat GNOME menutup sesi yang sedang berjalan:
 
-- **Stop ditekan di indikator top bar**: kcgdesk berhenti dengan kode 0 dan **tidak** dinyalakan ulang, karena orang di depan layar berhak menghentikan remote. Nyalakan lagi dari aplikasi kcgdesk atau `systemctl --user start kcgdesk`. Perubahan susunan monitor (mis. mencolok monitor eksternal) juga bisa menutup sesi dengan cara yang sama.
+- **Stop ditekan di indikator top bar**: kcgdesk berhenti dan **tidak** menyala lagi sendiri, karena orang di depan layar berhak menghentikan remote. Tombol Stop GNOME menghentikan **semua** berbagi layar sekaligus, termasuk milik Discord atau Meet, jadi kcgdesk bisa ikut berhenti tanpa disengaja. Karena itu laptop menampilkan notifikasi **kcgdesk dimatikan** dengan tombol **Nyalakan lagi**, dan HP menampilkan sebabnya lalu tersambung sendiri setelah kcgdesk menyala. Bisa juga dinyalakan dari aplikasi kcgdesk atau `systemctl --user start kcgdesk`. Perubahan susunan monitor (mis. mencolok monitor eksternal) juga bisa menutup sesi dengan cara yang sama.
 - **Layar terkunci**: GNOME menutup semua sesi remote, dan viewer terputus. kcgdesk tetap jalan. Selama layar terkunci, viewer menampilkan "layar laptop sedang terkunci" dan mencoba lagi sendiri sampai layar dibuka.
 - **Izin tidak berlaku lagi** (jarang): sambungan dari HP ditolak dengan pesan untuk menyetujui ulang izin di laptop. Matikan lalu nyalakan kcgdesk di laptop, dan dialog izin akan muncul.
 
@@ -429,6 +434,8 @@ Langkahnya ada di [Cara setup](#cara-setup). Installer meminta izin admin untuk 
 ### Encoder
 
 `ffmpeg.exe` (dibawa installer) menangkap layar utama dengan `ddagrab` (Desktop Duplication). Saat kcgdesk menyala, encoder H.264 diuji berurutan dan yang pertama berhasil dipakai: NVIDIA NVENC → Intel Quick Sync → AMD AMF → Media Foundation (GPU) → x264 (CPU) → Media Foundation (CPU). Kalau satu encoder gagal dua kali saat dipakai, kcgdesk pindah ke encoder berikutnya; kalau `ddagrab` tidak jalan (mis. VM tanpa GPU), pindah ke `gdigrab`. Encoder yang dipakai tertulis di bagian bawah panel. Memaksa satu encoder: jalankan `kcgdesk.exe -encoder x264` (pilihan: `nvenc`, `qsv`, `amf`, `mf`, `x264`, `mf-sw`).
+
+NVENC dan x264 sudah disetel supaya layar yang diam hemat kuota. Encoder lain masih memakai bitrate tetap karena belum bisa diuji.
 
 ### File
 

@@ -41,6 +41,17 @@ func TestLimitClip(t *testing.T) {
 	}
 }
 
+func TestClipLineEndings(t *testing.T) {
+	for _, in := range []string{"a\nb\n", "a\r\nb\r\n", "a\r\nb\n"} {
+		if got := toCRLF(in); got != "a\r\nb\r\n" {
+			t.Errorf("toCRLF(%q) = %q", in, got)
+		}
+		if got := toLF(in); got != "a\nb\n" {
+			t.Errorf("toLF(%q) = %q", in, got)
+		}
+	}
+}
+
 func TestPickTextMime(t *testing.T) {
 	cases := []struct {
 		mimes []string

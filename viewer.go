@@ -53,6 +53,20 @@ func (s *server) closeAllViewers() {
 	}
 }
 
+// broadcast mengirim pesan ke data channel semua viewer; hasilnya jumlah viewer.
+func (s *server) broadcast(msg string) int {
+	s.mu.Lock()
+	chans := make([]*webrtc.DataChannel, 0, len(s.chans))
+	for _, dc := range s.chans {
+		chans = append(chans, dc)
+	}
+	s.mu.Unlock()
+	for _, dc := range chans {
+		_ = dc.SendText(msg)
+	}
+	return len(chans)
+}
+
 // statusError membawa kode HTTP yang cocok untuk kesalahan dari newViewer.
 type statusError struct {
 	code int

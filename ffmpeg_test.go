@@ -27,7 +27,7 @@ func TestFFmpegArgs(t *testing.T) {
 	for _, want := range []string{
 		"-f lavfi -i ddagrab=output_idx=0:framerate=30:draw_mouse=1,hwdownload,format=bgra",
 		"-vf scale=1280:720:flags=bilinear,format=yuv420p",
-		"-c:v libx264", "-profile:v baseline", "-bf 0", "-g 60", "-b:v 4000k",
+		"-c:v libx264", "-profile:v baseline", "-bf 0", "-g 60", "-b:v 4000k", "-qmin 20",
 		"-payload_type 96", "rtp://127.0.0.1:5004?pkt_size=1200&rtcpport=5004",
 	} {
 		if !strings.Contains(args, want) {

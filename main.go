@@ -28,6 +28,7 @@ type options struct {
 	relayURL             string
 	setPassword          bool
 	autostart            bool
+	stoppedNotice        string
 }
 
 func main() {
@@ -42,6 +43,8 @@ func main() {
 		"URL kcgdesk-relay di VPS, mis. wss://kcgdesk.domainmu.com/agent (kunci di env DESK_RELAY_KEY)")
 	flag.BoolVar(&o.setPassword, "set-password", false, "atur password akses (disimpan sebagai hash di file env kcgdesk), lalu keluar")
 	flag.BoolVar(&o.autostart, "autostart", false, "Windows: dijalankan otomatis saat login")
+	flag.StringVar(&o.stoppedNotice, "stopped-notice", "",
+		"Linux, dipakai kcgdesk sendiri: tampilkan notifikasi \"Nyalakan lagi\" untuk layanan ini")
 	flag.Parse()
 	run(o)
 }

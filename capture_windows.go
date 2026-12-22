@@ -27,6 +27,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// firstFrameWait: ffmpeg.exe pertama kali jalan bisa lama (dipindai antivirus,
+// menyiapkan encoder GPU).
+const firstFrameWait = 12 * time.Second
+
 type ffmpegStarter struct {
 	path   string
 	desk   *winDesktop

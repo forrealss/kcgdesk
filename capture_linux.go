@@ -13,9 +13,14 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"syscall"
+	"time"
 )
+
+// firstFrameWait: gambar pertama biasanya keluar dalam ±0,2 detik.
+const firstFrameWait = 4 * time.Second
 
 type gstStarter struct {
 	portal  *Portal
@@ -31,6 +36,10 @@ func newGstStarter(p *Portal, encoder string) (*gstStarter, error) {
 			return nil, err
 		}
 		log.Printf("capture: encoder %s (dipilih otomatis)", encoder)
+	}
+	if encoder == "va" && !vaHasVBR() {
+		encoder = "va-cbr"
+		log.Println("capture: driver GPU ini tidak punya VBR; layar diam memakai kuota lebih banyak")
 	}
 	if _, err := gstPipeline(encoder, 0, encodeParams{Kbps: 1000, FPS: 30}); err != nil {
 		return nil, err
@@ -48,6 +57,24 @@ func pickGstEncoder() (string, error) {
 		}
 	}
 	return "", errors.New("encoder H.264 GStreamer tidak ditemukan (vah264enc atau openh264enc); pasang gstreamer1.0-plugins-bad")
+}
+
+// vaHasVBR: mode bitrate vah264enc bergantung driver GPU.
+func vaHasVBR() bool {
+	out, err := exec.Command("gst-inspect-1.0", "vah264enc").Output()
+	return err == nil && regexp.MustCompile(`\(\d+\): vbr\s`).Match(out)
+}
+
+// vaRateControl: VBR dengan puncak kbps. CBR memaksa encoder memenuhi bitrate
+// walau layar diam: ±2 GB/jam untuk gambar yang tidak berubah. min-qp membuat
+// encoder berhenti menambah bit begitu teks sudah tajam; tanpa itu keyframe
+// layar diam terus membesar. Angkanya diukur di Radeon 760M: dibanding CBR,
+// teks dan gerakan sama tajam, dan puncak serta keyframe-nya lebih kecil.
+func vaRateControl(encoder string, kbps int) string {
+	if encoder == "va-cbr" {
+		return fmt.Sprintf("rate-control=cbr bitrate=%d", kbps)
+	}
+	return fmt.Sprintf("rate-control=vbr bitrate=%d target-percentage=80 min-qp=20", kbps*80/100)
 }
 
 func gstPipeline(encoder string, node uint32, p encodeParams) (string, error) {
@@ -72,9 +99,9 @@ func gstPipeline(encoder string, node uint32, p encodeParams) (string, error) {
 	}
 	var enc string
 	switch encoder {
-	case "va": // GPU (VA-API); vapostproc sekaligus mengubah format dan ukuran
+	case "va", "va-cbr": // GPU (VA-API); vapostproc sekaligus mengubah format dan ukuran
 		enc = fmt.Sprintf("vapostproc ! video/x-raw(memory:VAMemory),format=NV12%s "+
-			"! vah264enc rate-control=cbr bitrate=%d key-int-max=%d b-frames=0 target-usage=7", size, kbps, gop)
+			"! vah264enc %s key-int-max=%d b-frames=0 target-usage=7", size, vaRateControl(encoder, kbps), gop)
 	case "openh264": // CPU, cadangan kalau VA-API bermasalah
 		enc = fmt.Sprintf("videoconvert n-threads=4 ! videoscale ! video/x-raw,format=I420%s "+
 			"! openh264enc bitrate=%d gop-size=%d usage-type=screen complexity=low rate-control=bitrate", size, kbps*1000, gop)
@@ -135,7 +162,8 @@ func (g *gstProc) Next() ([]byte, error) {
 	return buf, nil
 }
 
-func (g *gstProc) Kill() { _ = g.cmd.Process.Kill() }
+func (g *gstProc) Kill()  { _ = g.cmd.Process.Kill() }
+func (g *gstProc) Abort() { g.Kill() }
 
 func (g *gstProc) Wait(bool) error {
 	g.r.Close()

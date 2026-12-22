@@ -39,16 +39,22 @@ const (
 )
 
 type winClipboard struct {
+	// owner: jendela pemilik clipboard saat kita mengisinya. Tanpa jendela,
+	// EmptyClipboard mengosongkan pemiliknya dan SetClipboardData bisa ditolak
+	// (dokumentasi OpenClipboard). Dipakai jendela ikon tray, karena pemilik
+	// clipboard harus punya antrean pesan yang jalan.
+	owner     func() uintptr
 	mu        sync.Mutex
 	fn        func(c clipText, init bool)
 	stop      chan struct{} // nil = tidak sedang memantau
 	ownSeq    uint32        // nomor urut clipboard setelah kita sendiri mengisinya
+	ownText   string        // teks dari HP yang terakhir kita isikan
 	secretFmt uintptr       // format penanda dari pengelola password (KeePass, dll.)
 }
 
-func newWinClipboard() *winClipboard {
+func newWinClipboard(owner func() uintptr) *winClipboard {
 	f, _, _ := procRegisterClipboardFormatW.Call(uintptr(unsafe.Pointer(utf16Ptr("ExcludeClipboardContentFromMonitorProcessing"))))
-	return &winClipboard{secretFmt: f}
+	return &winClipboard{owner: owner, secretFmt: f}
 }
 
 func (c *winClipboard) ClipState() (bool, string) { return true, "" }
@@ -110,10 +116,14 @@ func (c *winClipboard) emit(init bool) {
 	if err != nil || text == "" {
 		return
 	}
+	text = toLF(text)
 	c.mu.Lock()
-	fn := c.fn
+	fn, own := c.fn, c.ownText
+	if text != own {
+		c.ownText = "" // komputer menyalin teks lain; menyalin teks HP lagi nanti = salinan baru
+	}
 	c.mu.Unlock()
-	if fn != nil {
+	if fn != nil && text != own { // teks dari HP sendiri tidak dikirim balik
 		t, cut := limitClip(text)
 		fn(clipText{Text: t, Secret: secret, Cut: cut}, init)
 	}
@@ -125,9 +135,9 @@ func clipSeq() uint32 {
 }
 
 // openClipboard: clipboard dipakai bergantian dengan aplikasi lain; coba beberapa kali.
-func openClipboard() error {
+func openClipboard(owner uintptr) error {
 	for i := 0; i < 10; i++ {
-		if r, _, _ := procOpenClipboard.Call(0); r != 0 {
+		if r, _, _ := procOpenClipboard.Call(owner); r != 0 {
 			return nil
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -141,7 +151,7 @@ func readWinClipboard(secretFmt uintptr) (string, bool, error) {
 	}
 	runtime.LockOSThread() // OpenClipboard terikat ke thread pemanggil
 	defer runtime.UnlockOSThread()
-	if err := openClipboard(); err != nil {
+	if err := openClipboard(0); err != nil { // hanya membaca: tidak perlu jendela pemilik
 		return "", false, err
 	}
 	defer procCloseClipboard.Call()
@@ -181,14 +191,35 @@ func readWinClipboard(secretFmt uintptr) (string, bool, error) {
 
 // SetClipboard mengisi clipboard Windows dengan teks dari HP.
 func (c *winClipboard) SetClipboard(text string) error {
-	u := append(utf16.Encode([]rune(text)), 0)
+	owner := c.owner()
+	if owner == 0 {
+		return errors.New("kcgdesk di PC belum siap, coba lagi")
+	}
+	c.mu.Lock()
+	c.ownText = toLF(text)
+	c.mu.Unlock()
+	if err := writeWinClipboard(owner, text); err != nil {
+		return err
+	}
+	// Dibaca setelah clipboard ditutup: Windows masih bisa menaikkan nomornya
+	// saat menutup (menambahkan format turunan seperti CF_TEXT).
+	c.mu.Lock()
+	c.ownSeq = clipSeq()
+	c.mu.Unlock()
+	return nil
+}
+
+func writeWinClipboard(owner uintptr, text string) error {
+	u := append(utf16.Encode([]rune(toCRLF(text))), 0)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if err := openClipboard(); err != nil {
+	if err := openClipboard(owner); err != nil {
 		return err
 	}
 	defer procCloseClipboard.Call()
-	procEmptyClipboard.Call()
+	if r, _, _ := procEmptyClipboard.Call(); r == 0 {
+		return errors.New("clipboard tidak bisa dikosongkan")
+	}
 	h, _, _ := procGlobalAlloc.Call(gmemMoveable, uintptr(len(u)*2))
 	if h == 0 {
 		return errors.New("memori clipboard tidak cukup")
@@ -204,8 +235,5 @@ func (c *winClipboard) SetClipboard(text string) error {
 		procGlobalFree.Call(h) // gagal: memori masih milik kita
 		return errors.New("clipboard tidak bisa diisi")
 	}
-	c.mu.Lock()
-	c.ownSeq = clipSeq()
-	c.mu.Unlock()
 	return nil
 }

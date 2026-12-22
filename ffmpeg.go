@@ -31,6 +31,16 @@ func cbr(p encodeParams) []string {
 	return []string{"-b:v", k, "-maxrate", k, "-bufsize", k}
 }
 
+// minQP: encoder berhenti menambah bit begitu gambar sudah setajam ini. Tanpa
+// batas ini, layar yang diam tetap memenuhi bitrate (NVENC: 8 Mbps penuh).
+const minQP = "20"
+
+// vbr: puncaknya sama dengan cbr, tapi layar diam tidak dipaksa memenuhi bitrate.
+func vbr(p encodeParams) []string {
+	k := strconv.Itoa(p.Kbps) + "k"
+	return []string{"-b:v", strconv.Itoa(p.Kbps*80/100) + "k", "-maxrate", k, "-bufsize", k, "-qmin", minQP}
+}
+
 // gop: keyframe tiap ±2 detik, supaya viewer baru / paket hilang cepat pulih.
 func gop(p encodeParams) string { return strconv.Itoa(p.FPS * 2) }
 
@@ -41,7 +51,7 @@ func gop(p encodeParams) string { return strconv.Itoa(p.FPS * 2) }
 var ffmpegEncoders = []ffmpegEncoder{
 	{"nvenc", "h264_nvenc", "nv12", func(p encodeParams) []string {
 		return append([]string{"-preset", "p1", "-tune", "ull", "-zerolatency", "1", "-delay", "0",
-			"-rc", "cbr", "-profile:v", "baseline", "-bf", "0", "-g", gop(p)}, cbr(p)...)
+			"-rc", "vbr", "-profile:v", "baseline", "-bf", "0", "-g", gop(p)}, vbr(p)...)
 	}},
 	{"qsv", "h264_qsv", "nv12", func(p encodeParams) []string {
 		return append([]string{"-preset", "veryfast", "-async_depth", "1",
@@ -56,7 +66,7 @@ var ffmpegEncoders = []ffmpegEncoder{
 			"-bf", "0", "-g", gop(p)}, cbr(p)...)
 	}},
 	{"x264", "libx264", "yuv420p", func(p encodeParams) []string {
-		return append([]string{"-preset", "ultrafast", "-tune", "zerolatency",
+		return append([]string{"-preset", "ultrafast", "-tune", "zerolatency", "-qmin", minQP,
 			"-profile:v", "baseline", "-bf", "0", "-g", gop(p)}, cbr(p)...)
 	}},
 	{"mf-sw", "h264_mf", "nv12", func(p encodeParams) []string { // encoder CPU bawaan Windows
@@ -212,6 +222,10 @@ func (u *udpRTP) Kill() {
 	u.killed.Store(true)
 	_ = u.cmd.Process.Kill()
 }
+
+// Abort: tidak ditandai disengaja, jadi onExit tetap dipanggil dan encoder yang
+// macet terus akan diganti (lihat ffmpegStarter.exited).
+func (u *udpRTP) Abort() { _ = u.cmd.Process.Kill() }
 
 func (u *udpRTP) Wait(gotPackets bool) error {
 	<-u.done

@@ -51,7 +51,8 @@ func (s *fakeStream) Next() ([]byte, error) {
 	return p.Marshal()
 }
 
-func (s *fakeStream) Kill() { s.once.Do(func() { close(s.killed) }) }
+func (s *fakeStream) Kill()  { s.once.Do(func() { close(s.killed) }) }
+func (s *fakeStream) Abort() { s.Kill() }
 
 func (s *fakeStream) Wait(bool) error {
 	if s.interval == 0 {
