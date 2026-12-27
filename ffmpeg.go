@@ -11,6 +11,8 @@ import (
 	"log"
 	"net"
 	"os/exec"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,14 +33,10 @@ func cbr(p encodeParams) []string {
 	return []string{"-b:v", k, "-maxrate", k, "-bufsize", k}
 }
 
-// minQP: encoder berhenti menambah bit begitu gambar sudah setajam ini. Tanpa
-// batas ini, layar yang diam tetap memenuhi bitrate (NVENC: 8 Mbps penuh).
-const minQP = "20"
-
 // vbr: puncaknya sama dengan cbr, tapi layar diam tidak dipaksa memenuhi bitrate.
 func vbr(p encodeParams) []string {
 	k := strconv.Itoa(p.Kbps) + "k"
-	return []string{"-b:v", strconv.Itoa(p.Kbps*80/100) + "k", "-maxrate", k, "-bufsize", k, "-qmin", minQP}
+	return []string{"-b:v", strconv.Itoa(p.Kbps*80/100) + "k", "-maxrate", k, "-bufsize", k, "-qmin", strconv.Itoa(p.minQP())}
 }
 
 // gop: keyframe tiap ±2 detik, supaya viewer baru / paket hilang cepat pulih.
@@ -66,7 +64,7 @@ var ffmpegEncoders = []ffmpegEncoder{
 			"-bf", "0", "-g", gop(p)}, cbr(p)...)
 	}},
 	{"x264", "libx264", "yuv420p", func(p encodeParams) []string {
-		return append([]string{"-preset", "ultrafast", "-tune", "zerolatency", "-qmin", minQP,
+		return append([]string{"-preset", "ultrafast", "-tune", "zerolatency", "-qmin", strconv.Itoa(p.minQP()),
 			"-profile:v", "baseline", "-bf", "0", "-g", gop(p)}, cbr(p)...)
 	}},
 	{"mf-sw", "h264_mf", "nv12", func(p encodeParams) []string { // encoder CPU bawaan Windows
@@ -240,10 +238,39 @@ func (u *udpRTP) Desc() string { return u.desc }
 // logLines meneruskan keluaran proses (mis. stderr ffmpeg) ke log, per baris.
 type logLines struct {
 	prefix string
-	skip   string // baris yang memuat teks ini (huruf kecil) tidak dicatat: pesan rutin yang tidak berguna
+	skip   []string // baris yang memuat salah satu teks ini (huruf kecil) tidak dicatat: pesan rutin yang tidak berguna
 	mu     sync.Mutex
 	buf    []byte
 	errMsg string // error pertama (gst-launch "ERROR:", pipewire "[E]"), untuk ditampilkan ke pengguna
+	// hold: catatan rinci GStreamer (GST_DEBUG) disimpan dulu. Yang terakhir baru
+	// dicatat kalau prosesnya berhenti sendiri (release), untuk mengetahui sebabnya.
+	hold bool
+	held []string
+}
+
+// gstDetail: "0:00:03.1 12 34 ERROR kategori berkas.c:1800:fungsi:<elemen> pesan".
+var gstDetail = regexp.MustCompile(`^\d+:\d\d:\d\d\.\d+ +\d+ +\S+ +(?:ERROR|WARN) +(\S+) +[^ :]+:\d+:[^:]*:(.*)$`)
+
+// keep menyimpan line kalau itu catatan rinci; yang sama hanya sekali.
+func (l *logLines) keep(line string) bool {
+	m := gstDetail.FindStringSubmatch(line)
+	if !l.hold || m == nil {
+		return false
+	}
+	if s := m[1] + ": " + strings.TrimSpace(m[2]); !slices.Contains(l.held, s) {
+		l.held = append(l.held, s)
+		l.held = l.held[max(0, len(l.held)-6):]
+	}
+	return true
+}
+
+func (l *logLines) release() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, s := range l.held {
+		log.Print(l.prefix + s)
+	}
+	l.held = nil
 }
 
 // gstErrorText: "ERROR: from element /GstPipeline:pipeline0/GstX:x0: pesan" -> "pesan".
@@ -272,6 +299,11 @@ func (l *logLines) firstError() string {
 	return l.errMsg
 }
 
+func (l *logLines) skipped(line string) bool {
+	line = strings.ToLower(line)
+	return slices.ContainsFunc(l.skip, func(s string) bool { return strings.Contains(line, s) })
+}
+
 func (l *logLines) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -281,7 +313,7 @@ func (l *logLines) Write(p []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		if line := strings.TrimSpace(string(l.buf[:i])); line != "" && (l.skip == "" || !strings.Contains(strings.ToLower(line), l.skip)) {
+		if line := strings.TrimSpace(string(l.buf[:i])); line != "" && !l.skipped(line) && !l.keep(line) {
 			log.Print(l.prefix + line)
 			if l.errMsg == "" && strings.HasPrefix(line, "ERROR:") {
 				l.errMsg = gstErrorText(line)

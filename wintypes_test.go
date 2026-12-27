@@ -17,9 +17,10 @@ func TestWin32StructSizes(t *testing.T) {
 		"NOTIFYICONDATAW":  unsafe.Sizeof(notifyIconData{}),
 		"WNDCLASSEXW":      unsafe.Sizeof(wndClassEx{}),
 		"MSG":              unsafe.Sizeof(winMsg{}),
+		"POWER":            unsafe.Sizeof(systemPowerStatus{}),
 	} {
 		want := map[string]uintptr{"INPUT (mouse)": 40, "INPUT (keyboard)": 40,
-			"NOTIFYICONDATAW": 976, "WNDCLASSEXW": 80, "MSG": 48}[name]
+			"NOTIFYICONDATAW": 976, "WNDCLASSEXW": 80, "MSG": 48, "POWER": 12}[name]
 		if got != want {
 			t.Errorf("%s: %d byte, seharusnya %d", name, got, want)
 		}

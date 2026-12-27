@@ -48,6 +48,13 @@
   .actions::-webkit-scrollbar { display: none; }
   .actions button { flex: 0 0 auto; }
   @media (max-width: 760px) { #stats, #kbd { display: none; } }
+  /* baterai laptop; di HP menggantikan tulisan "Terhubung" (titik hijaunya sudah cukup) */
+  #batt { display: flex; align-items: center; gap: 6px; flex-shrink: 0; padding: 4px 2px; border: 0; background: none;
+    color: var(--muted); font-variant-numeric: tabular-nums; }
+  #batt svg { width: 24px; height: 13px; display: block; }
+  #batt.plug { color: var(--ok); }
+  #batt.low { color: var(--bad); }
+  body.touch.batt #dot[data-state="ok"] ~ #status { display: none; }
   /* tombol ikon Suara, Mic, dan Layar penuh (HP) */
   .av { display: flex; gap: 6px; flex-shrink: 0; }
   .av button { padding: 4px 7px; line-height: 0; }
@@ -59,8 +66,9 @@
   #stage { position: relative; flex: 1; min-height: 0; outline: none; cursor: crosshair; overflow: hidden;
     touch-action: none; -webkit-user-select: none; user-select: none; background: #000; }
   #video { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; transform-origin: 0 0; }
-  #toast { position: absolute; z-index: 1; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 6px 12px; border-radius: 999px;
-    background: rgba(21,23,26,.92); border: 1px solid var(--line); pointer-events: none; white-space: nowrap; }
+  #toast { position: absolute; z-index: 1; left: 50%; bottom: 14px; transform: translateX(-50%); width: max-content;
+    max-width: calc(100% - 24px); padding: 6px 12px; border-radius: 18px; text-align: center; overflow-wrap: anywhere;
+    background: rgba(21,23,26,.92); border: 1px solid var(--line); pointer-events: none; }
   /* kabar clipboard: teks baru disalin di komputer yang di-remote */
   #clipbar { position: absolute; z-index: 2; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center;
     gap: 10px; max-width: calc(100% - 24px); padding: 5px 5px 5px 14px; border-radius: 999px; cursor: default;
@@ -73,7 +81,9 @@
   [hidden] { display: none !important; }
   .card { max-width: 380px; width: 100%; }
   .card p { color: var(--muted); margin: 8px 0 16px; }
-  .card form { display: flex; gap: 8px; }
+  .card form { display: flex; gap: 8px; justify-content: center; }
+  .card svg { display: block; width: 34px; height: 34px; margin: 0 auto 8px; color: var(--wait); }
+  .card form + p { margin: 12px 0 0; }
   .card input { flex: 1; min-width: 0; font: inherit; font-size: 16px; color: var(--text); background: var(--bg);
     border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
   .card input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
@@ -83,6 +93,35 @@
   .spinner { width: 22px; height: 22px; margin: 0 auto 10px; border-radius: 50%;
     border: 2px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* mode kamera: HP jadi kamera laptop; pratinjaunya menggantikan layar laptop */
+  #cam { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: #000; }
+  body.cam #stage, body.cam #dock { display: none !important; }
+  #camview { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: #000; }
+  #camview.mirror { transform: scaleX(-1); }
+  #camtop { position: absolute; z-index: 1; top: 10px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px);
+    padding: 7px 14px; border-radius: 18px; text-align: center; background: rgba(21,23,26,.86); border: 1px solid var(--line);
+    font-variant-numeric: tabular-nums; }
+  #camtop small { display: block; color: var(--muted); font-size: 12px; }
+  #camtop::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--wait); }
+  #camtop.live::before { background: var(--bad); }
+  #cambar { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+    background: var(--bar); border-top: 1px solid var(--line); }
+  #cambar button { grid-column: span 2; min-width: 0; padding: 11px 4px; overflow: hidden; text-overflow: ellipsis; }
+  #cambar.torch button:nth-child(-n+4) { grid-column: span 3; }
+  #cambar #camscreen { grid-column: span 4; }
+  #cam #toast { bottom: 130px; }
+  @media (orientation: landscape) and (max-height: 520px) { /* HP mendatar: gambarnya didahulukan */
+    #cambar { display: flex; }
+    #cambar button { flex: 1 1 auto; padding: 9px 8px; }
+    #camtop { left: calc(10px + env(safe-area-inset-left)); transform: none; max-width: 156px; border-radius: 14px; text-align: left; }
+    #cam #toast { bottom: 76px; }
+  }
+  /* kamera tetap jalan selagi melihat layar laptop */
+  #camchip { position: absolute; z-index: 2; left: 10px; top: 10px; border-radius: 999px; padding: 6px 12px; background: rgba(21,23,26,.92);
+    font-variant-numeric: tabular-nums; }
+  #camchip::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--wait); }
+  #camchip.live::before { background: var(--bad); }
 
   /* HP: baris tombol khusus dan bar bawah */
   #keys { background: var(--bar); border-top: 1px solid var(--line); padding: 6px 8px; }
@@ -168,6 +207,7 @@
 <div id="app">
   <header id="bar">
     <div class="brand"><span id="dot"></span><strong>kcgdesk</strong><span id="status">Menghubungkan…</span></div>
+    <button type="button" id="batt" hidden></button>
     <div id="stats"></div>
     <span id="kbd" class="pc-only" title="Klik layar untuk mengirim keyboard ke Ubuntu">Keyboard: lokal</span>
     <div class="actions pc-only">
@@ -189,8 +229,21 @@
     <video id="video" autoplay muted playsinline disablepictureinpicture></video>
     <div id="toast" hidden></div>
     <div id="clipbar" role="status" hidden><span id="clipmsg"></span><button type="button" id="clipcopy" class="primary"></button></div>
+    <button type="button" id="camchip" hidden></button>
     <div id="overlay" hidden></div>
   </main>
+  <section id="cam" aria-label="Kamera HP" hidden>
+    <video id="camview" autoplay muted playsinline disablepictureinpicture></video>
+    <div id="camtop" role="status"></div>
+    <div id="cambar">
+      <button type="button" id="camflip">Balik kamera</button>
+      <button type="button" id="camtorch" aria-pressed="false" hidden>Senter</button>
+      <button type="button" id="campause" aria-pressed="false">Jeda</button>
+      <button type="button" id="camq"></button>
+      <button type="button" id="camscreen"></button>
+      <button type="button" id="camoff" class="danger">Matikan</button>
+    </div>
+  </section>
   <div id="dock">
     <div id="keys" class="touch-only" hidden>
       <div class="keyrow" id="keyrow"></div>
@@ -236,7 +289,8 @@ let secret = new URLSearchParams(location.hash.slice(1)).get("token") || pref.ge
 let pc = null, dc = null, viewerId = null, retryTimer = 0, statsTimer = 0, lastStats = null, connectGen = 0;
 // ?relay=1 memaksa video lewat TURN (untuk menguji jalur relay di VPS).
 const forceRelay = new URLSearchParams(location.search).has("relay");
-let quality = pref.get("quality", "");     // "", hemat, seimbang, tajam
+let quality = pref.get("quality", "auto"); // auto, hemat, seimbang, tajam
+let autoNow = null;                        // Otomatis: gambar yang dikirim sekarang, {h, fps}
 // Mode kontrol di HP: touchpad (kursor digeser + gestur 3–4 jari seperti
 // touchpad laptop), mouse (kursor digeser, gaya RustDesk) atau touch (sentuh langsung).
 const MODE_IDS = ["touchpad", "mouse", "touch"];
@@ -273,6 +327,7 @@ function hideOverlay() { overlay.hidden = true; }
 
 function askPassword(reason) {
   wantConn = false;
+  renderCam(); // form password harus terlihat
   overlay.innerHTML = `<div class="card">
       <strong>Masukkan password</strong>
       <p></p>
@@ -290,6 +345,7 @@ function askPassword(reason) {
   form.onsubmit = (e) => {
     e.preventDefault();
     secret = form.querySelector("input").value;
+    typedAt = Date.now();
     const remember = overlay.querySelector(".remember input").checked;
     pref.set("remember", remember ? "1" : "0");
     if (remember) pref.set("pass", secret); else pref.del("pass");
@@ -362,7 +418,7 @@ function renderAV() {
 // sendAV memberi tahu agent keadaan yang diinginkan; agent membalas dengan
 // keadaan yang berlaku (atau error).
 function sendAV(kind) {
-  if (av[kind].cap && dc && dc.readyState === "open") send({ t: kind, on: av[kind].want });
+  if (av[kind].cap && dc && dc.readyState === "open") send({ t: kind, on: av[kind].want, lite: onQuota() });
 }
 
 function setAudio(on) {
@@ -475,16 +531,401 @@ function stereoOpus(sdp) {
   return sdp.replace(fmtp, (line) => (/[ ;]stereo=/.test(line) ? line : line + ";stereo=1"));
 }
 
-function buildHttps(body) {
+// Mic HP saat memakai kuota: berhenti mengirim selama hening (DTX) dan 24 kbps saat
+// bicara. Setiap paket suara membawa pembungkus yang lebih besar daripada isinya,
+// jadi yang paling menghemat adalah tidak mengirimnya. Diatur lewat answer,
+// karena itulah yang dipatuhi browser untuk suara yang dikirimnya.
+function liteMic(sdp) {
+  const m = sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i);
+  if (!m) return sdp;
+  const lite = "usedtx=1;maxaveragebitrate=24000", fmtp = new RegExp("a=fmtp:" + m[1] + " [^\\r\\n]*");
+  return fmtp.test(sdp) ? sdp.replace(fmtp, (line) => line + ";" + lite) : sdp.replace(m[0], m[0] + "\r\na=fmtp:" + m[1] + " " + lite);
+}
+
+function buildHttps(body, why) {
   const url = "https://" + location.host + location.pathname + location.search + location.hash;
   const tokenMode = new URLSearchParams(location.hash.slice(1)).has("token");
   body.append(
-    el("p", { text: "Browser hanya mengizinkan mic di halaman aman (HTTPS). Buka kcgdesk lewat alamat yang sama dengan awalan https://." }),
+    el("p", { text: "Browser hanya mengizinkan " + why + " di halaman aman (HTTPS). Buka kcgdesk lewat alamat yang sama dengan awalan https://." }),
     el("p", { class: "note", text: "Browser akan memperingatkan bahwa sertifikatnya tidak dikenal, karena dibuat sendiri oleh kcgdesk di " +
       deviceName() + ". Peringatan itu wajar dan bisa muncul lagi sesekali: pilih Lanjutan, lalu Lanjutkan ke situs." +
       (tokenMode ? "" : " Password perlu dimasukkan sekali lagi di sana.") }),
     el("div", { class: "row" }, el("button", { type: "button", class: "primary", onclick: () => { location.href = url; } }, "Buka lewat HTTPS")));
 }
+
+// ---------- kamera HP ----------
+// HP jadi kamera laptop: gambarnya masuk ke kamera virtual "Kamera HP (kcgdesk)"
+// yang bisa dipilih di Zoom. Yang dijaga adalah kuota HP: gambarnya kecil (laptop
+// yang memperbesar dan mempertajamnya), dan hanya dikirim selama ada aplikasi yang
+// memakainya (agent yang memberi tahu). Pratinjau di sini tidak memakai data.
+//   cap: ukuran yang diambil dari kamera; h: sisi pendek gambar yang dikirim
+//   kbps, mb: batas laju dan kuota per jam untuk [AV1, VP9]. Tajamnya sama, tapi
+//   AV1 jauh lebih irit; VP9 untuk browser yang belum bisa AV1.
+const CAM_Q = {
+  irit: { name: "Irit", desc: "Wajah saat rapat. 360p, 15 gambar per detik", mb: [40, 65], cap: [1280, 720], h: 360, fps: 15, kbps: [60, 110], hint: "motion" },
+  kertas: { name: "Kertas", desc: "Tulisan atau barang. 1080p tajam, tapi hanya 3 gambar per detik", mb: [50, 85], cap: [1920, 1080], h: 1080, fps: 3, kbps: [90, 160], hint: "detail" },
+  jernih: { name: "Jernih", desc: "Wajah, lebih jelas. 480p, 20 gambar per detik", mb: [80, 160], cap: [1280, 720], h: 480, fps: 20, kbps: [140, 300], hint: "motion" },
+  penuh: { name: "Penuh", desc: "720p, 30 gambar per detik. Untuk Wi-Fi", mb: [320, 600], cap: [1280, 720], h: 720, fps: 30, kbps: [600, 1200], hint: "motion" },
+};
+const cam = {
+  want: false,   // pengguna menyalakan kamera
+  view: true,    // mode kamera; false = melihat layar laptop, kamera tetap jalan
+  on: false,     // laptop sudah menerimanya
+  used: false, app: "", // ada aplikasi di laptop yang memakainya
+  pause: false, still: null, stillTimer: 0,
+  facing: pref.get("camface", "user"),
+  stream: null, torch: false, base: 0, why: "", ask: null,
+  squeeze: 0,    // kiriman dikecilkan karena sinyal lemah (indeks SQUEEZE)
+  fresh: 0,      // sampai kapan gambar pertama boleh lebih besar
+};
+let camTx = null;        // transceiver kamera koneksi sekarang
+let lapAV1 = false;      // laptop bisa membuka AV1
+let camHeavy = 0;        // berapa detik HP kewalahan mengirim AV1; negatif = sudah pindah ke VP9
+let camBusy = Promise.resolve(); // perubahan kamera dijalankan berurutan
+let wakeLock = null;
+
+// Kualitas diingat terpisah untuk saat memakai kuota dan tidak.
+const camKey = () => (onQuota() ? "camq.cell" : "camq.wifi");
+const camQ = () => { const k = pref.get(camKey(), onQuota() ? "irit" : "penuh"); return CAM_Q[k] ? k : "irit"; };
+// Yang diminta dari kamera; beda = kameranya perlu dibuka ulang.
+const camAsk = (q) => ({ width: { ideal: q.cap[0] }, height: { ideal: q.cap[1] }, frameRate: { ideal: Math.max(q.fps, 15) } });
+const camShown = () => cam.want && cam.view && wantConn && !lockShown();
+const camApp = () => cam.app || "aplikasi di laptop";
+const isAV1 = (c) => /\/av1$/i.test(c.mimeType);
+// Format yang dipakai: 0 = AV1, 1 = VP9 (atau lainnya), sesuai urutan di CAM_Q.
+function camFormat() {
+  let codecs = camTx ? camTx.sender.getParameters().codecs : [];
+  if (!codecs || !codecs.length) codecs = window.RTCRtpSender ? RTCRtpSender.getCapabilities("video").codecs.filter(isAV1) : []; // belum tersambung
+  return lapAV1 && camHeavy >= 0 && codecs.length && isAV1(codecs[0]) ? 0 : 1;
+}
+
+function addCamera(conn) {
+  const tx = conn.addTransceiver("video", { direction: "sendonly" });
+  try { // yang paling irit dulu; browser memakai yang pertama
+    const codecs = RTCRtpSender.getCapabilities("video").codecs, of = (t) => codecs.filter((c) => c.mimeType.toLowerCase() === t);
+    const main = (list) => list.filter((c) => !/profile(-id)?=[1-9]/.test(c.sdpFmtpLine || ""));
+    tx.setCodecPreferences([...(lapAV1 && camHeavy >= 0 ? main(of("video/av1")) : []), ...main(of("video/vp9")), ...of("video/vp8"), ...of("video/h264"), ...of("video/rtx")]);
+  } catch (_) { /* browser lama: biarkan urutan bawaannya */ }
+  return tx;
+}
+
+// Chrome menaksir jaringan dari yang sudah terkirim. Untuk kiriman sekecil ini
+// taksirannya sering terjebak rendah, dan gambarnya buram tanpa perlu. Jadi diberi
+// batas bawah, di atas kebutuhan sebagian besar pilihan; kalau sinyalnya memang tidak kuat,
+// camSignal yang menurunkannya.
+function camFloor(sdp) {
+  const parts = sdp.split(/(?=^m=)/m), i = parts.map((p) => p.startsWith("m=video")).lastIndexOf(true);
+  if (parts.filter((p) => p.startsWith("m=video")).length < 2) return sdp;
+  parts[i] = parts[i].replace(/^a=rtpmap:(\d+) (?:AV1|VP9|VP8|H264)\/90000\r\n/gm, (line, pt) => {
+    const floor = "x-google-start-bitrate=400;x-google-min-bitrate=260";
+    if (!parts[i].includes("a=fmtp:" + pt + " ")) return line + "a=fmtp:" + pt + " " + floor + "\r\n";
+    return line;
+  }).replace(/^a=fmtp:\d+ (?!apt=|.*x-google-)[^\r\n]*/gm, (line) => line + ";x-google-start-bitrate=400;x-google-min-bitrate=260");
+  return parts.join("");
+}
+// Laptop tidak usah melaporkan setiap paket kamera dan mic yang tiba: untuk
+// kiriman sekecil ini laporannya memakai kuota lebih dari sepersepuluh gambarnya,
+// dan tidak dibutuhkan, karena kirimannya diatur camFloor dan camSignal.
+function camQuiet(sdp) {
+  const parts = sdp.split(/(?=^m=)/m), i = parts.map((p) => p.startsWith("m=video")).lastIndexOf(true);
+  return parts.map((p, n) => (n === i || p.startsWith("m=audio")
+    ? p.replace(/^a=extmap:\d+[^\r\n]*transport-wide-cc[^\r\n]*\r\n/gm, "").replace(/^a=rtcp-fb:\S+ transport-cc\r\n/gm, "") : p)).join("");
+}
+// Sinyal lemah: kalau kiriman mulai mengantre, pesan kecil yang dikirim tiap detik
+// ikut mengantre di belakangnya, jadi balasannya terlambat. Kirimannya dikecilkan
+// bertahap, lalu dikembalikan setelah lancar lagi.
+const SQUEEZE = [1, 0.6, 0.35];
+let camRtt, ping;
+function camSignalReset() {
+  camRtt = { low: Infinity, slow: 0, fine: 0 };
+  ping = { at: 0, rtt: 0, last: 0 }; // at: yang belum dibalas dikirim kapan
+}
+camSignalReset();
+function camSignal() { // dipanggil tiap detik
+  if (!(cam.on && cam.used)) { camSignalReset(); return; }
+  const now = performance.now(), rtt = Math.max(ping.rtt, ping.at ? (now - ping.at) / 1000 : 0);
+  // Selama lancar cukup sesekali: pesannya sendiri juga memakai kuota.
+  const wait = !cam.squeeze && camRtt.fine > 5 ? 2500 : 0;
+  if (ping.at ? now - ping.at > 10000 : now - ping.last > wait) { ping.at = ping.last = now; send({ t: "ping" }); }
+  if (!rtt) return; // balasan pertama belum datang
+  // low naik perlahan, supaya jalur yang memang jadi lebih jauh tidak dikira antrean.
+  camRtt.low = Math.min(camRtt.low + 0.005, ping.rtt || Infinity);
+  const late = rtt - camRtt.low;
+  camRtt.slow = late > 0.5 ? camRtt.slow + 1 : 0;
+  // Jaringan seluler memang naik-turun: yang sedang-sedang saja tidak mengulang hitungan.
+  camRtt.fine = late < 0.2 ? camRtt.fine + 1 : late > 0.5 ? 0 : camRtt.fine;
+  const to = camRtt.slow >= 3 ? cam.squeeze + 1 : camRtt.fine >= 20 ? cam.squeeze - 1 : cam.squeeze;
+  if (to === cam.squeeze || !(to in SQUEEZE)) return;
+  cam.squeeze = to;
+  camRtt.slow = camRtt.fine = 0;
+  queueFeed();
+}
+
+// AV1 lebih berat untuk HP daripada VP9. Kalau HP-nya ternyata tidak sanggup,
+// sisa kunjungan ini memakai VP9.
+function camLoad(s) { // dipanggil tiap detik; s: statistik kiriman kamera
+  if (camFormat() || !cam.used || cam.pause) return;
+  camHeavy = s && s.qualityLimitationReason === "cpu" ? camHeavy + 1 : 0;
+  if (camHeavy < 10) return;
+  camHeavy = -1;
+  toast("HP ini kewalahan; kamera memakai format yang lebih ringan", 5000);
+  connect();
+}
+
+async function setCam(on) {
+  if (!on) {
+    const was = cam.want;
+    stopCam();
+    if (was) { send({ t: "cam", on: false }); send({ t: "view", on: true }); sendQuality(); toast("Kamera HP mati"); }
+    return;
+  }
+  if (cam.want) { showCam(true); return; }
+  if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { openSheet("httpscam"); return; }
+  // Tanya laptop dulu: kalau kamera virtualnya belum disiapkan, izin kamera HP tidak usah diminta.
+  const err = await new Promise((done) => {
+    cam.ask = done;
+    if (dc && dc.readyState === "open") send({ t: "cam", on: true }); else done("Belum tersambung ke " + deviceName());
+    setTimeout(() => done(cap1(deviceName()) + " tidak menjawab. Coba lagi."), 8000);
+  });
+  cam.ask = null;
+  if (err) { cam.why = err; openSheet("camwhy"); return; }
+  closeSheet();
+  cam.want = cam.view = true;
+  cam.pause = false;
+  cam.squeeze = 0;
+  cam.base = usage.session;
+  camLayout();
+  send({ t: "view", on: false });
+  sendQuality();
+  await openCamera();
+}
+
+function stopCam() {
+  cam.want = cam.pause = false;
+  cam.on = cam.used = false;
+  releaseCamera();
+  dropStill();
+  if (camTx) camTx.sender.replaceTrack(null).catch(() => {});
+  keepAwake(false);
+  camLayout();
+}
+
+function releaseCamera() {
+  if (cam.stream) cam.stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+  cam.stream = null;
+  cam.torch = false;
+  $("camview").srcObject = null;
+}
+
+// openCamera membuka kamera HP (atau membukanya ulang: balik kamera, ganti
+// kualitas), lalu mengirimnya kalau sedang dipakai.
+function openCamera() {
+  camBusy = camBusy.then(async () => {
+    if (!cam.want) return;
+    const q = CAM_Q[camQ()];
+    releaseCamera(); // banyak HP tidak bisa membuka dua kamera sekaligus
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: cam.facing }, ...camAsk(q) } });
+    } catch (err) {
+      setCam(false);
+      toast(err.name === "NotAllowedError" ? "Izin kamera ditolak browser" : "Kamera HP tidak bisa dibuka: " + (err.message || err.name), 5000);
+      return;
+    }
+    if (!cam.want) { stream.getTracks().forEach((t) => t.stop()); return; } // dimatikan selagi menunggu izin
+    cam.stream = stream;
+    const track = stream.getVideoTracks()[0];
+    track.contentHint = q.hint;
+    track.onended = () => { if (cam.want && !document.hidden) openCamera(); }; // mis. sempat dipakai aplikasi lain
+    const v = $("camview");
+    v.srcObject = stream;
+    v.play().catch(() => {});
+    v.classList.toggle("mirror", (track.getSettings().facingMode || cam.facing) === "user");
+    keepAwake(true);
+    await feedCamera();
+    renderCam();
+  }).catch(() => {});
+  return camBusy;
+}
+
+const queueFeed = () => { camBusy = camBusy.then(feedCamera); };
+// feedCamera memasang gambar yang perlu dikirim sekarang: kamera, gambar diam
+// (dijeda), atau tidak ada.
+async function feedCamera() {
+  if (!camTx) return;
+  const sender = camTx.sender, q = CAM_Q[camQ()];
+  const track = !(cam.on && cam.used && cam.stream) ? null : cam.pause && cam.still ? cam.still.track : cam.stream.getVideoTracks()[0];
+  try {
+    if (track) { // batasnya dipasang dulu, supaya gambar pertama tidak terlanjur besar
+      const st = track.getSettings(), short = Math.min(st.width || 720, st.height || 720);
+      if (sender.track !== track && !cam.pause) { // baru mulai: supaya wajahnya langsung jelas, bukan setelah beberapa detik
+        cam.fresh = performance.now() + 3000;
+        setTimeout(queueFeed, 3050);
+      }
+      const start = performance.now() < cam.fresh && !cam.squeeze ? 3 : 1;
+      const kbps = q.kbps[camFormat()] * start; // sebelum getParameters: membacanya lagi membatalkan perubahan di bawah
+      const p = sender.getParameters(), e = p.encodings && p.encodings[0];
+      if (e) {
+        const k = SQUEEZE[cam.squeeze];
+        e.maxBitrate = Math.round(Math.max(kbps * k, 30) * 1000); // di bawah 30 kbps wajahnya tidak dikenali
+        e.maxFramerate = q.fps <= 5 ? q.fps : Math.max(8, Math.round(q.fps * Math.sqrt(k)));
+        e.scaleResolutionDownBy = cam.pause ? 1 : Math.max(1, short / q.h);
+        p.degradationPreference = "maintain-resolution";
+        await sender.setParameters(p);
+      }
+    }
+    if (sender.track !== track) await sender.replaceTrack(track);
+  } catch (_) { /* koneksi baru saja berganti; dicoba lagi setelah tersambung */ }
+}
+
+// Jeda: gambar terakhir dikirim ulang sesekali sebagai gambar diam, jadi hampir
+// tidak memakai data dan Zoom tetap menampilkannya.
+function setCamPause(on) {
+  if (!cam.stream || cam.pause === on) return;
+  const v = $("camview"), q = CAM_Q[camQ()];
+  dropStill();
+  cam.pause = on;
+  if (on && v.videoWidth) {
+    const k = Math.min(1, q.h / Math.min(v.videoWidth, v.videoHeight)), canvas = document.createElement("canvas");
+    canvas.width = Math.round(v.videoWidth * k / 2) * 2;
+    canvas.height = Math.round(v.videoHeight * k / 2) * 2;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+    const shot = ctx.getImageData(0, 0, canvas.width, canvas.height), track = canvas.captureStream(0).getVideoTracks()[0];
+    cam.still = { track };
+    const again = () => { ctx.putImageData(shot, 0, 0); track.requestFrame(); };
+    again();
+    cam.stillTimer = setInterval(again, 2500);
+  }
+  if (on) v.pause(); else v.play().catch(() => {});
+  queueFeed();
+  renderCam();
+}
+function dropStill() {
+  clearInterval(cam.stillTimer);
+  if (cam.still) cam.still.track.stop();
+  cam.still = null;
+}
+
+// Jawaban dan kabar dari agent.
+function camMessage(m) {
+  if (m.t === "size") { // baru tersambung (atau tersambung lagi)
+    if (!cam.want) return;
+    send({ t: "cam", on: true });
+    if (camShown()) send({ t: "view", on: false });
+    return;
+  }
+  const asked = cam.ask;
+  if (m.err) {
+    if (asked) { asked(m.err); return; }
+    if (cam.want) { stopCam(); send({ t: "view", on: true }); sendQuality(); toast(m.err, 5000); }
+    return;
+  }
+  cam.on = !!m.on;
+  cam.used = !!m.used;
+  cam.app = m.app || "";
+  if (asked) asked("");
+  queueFeed();
+  renderCam();
+}
+function camNetChanged() { // mulai atau berhenti memakai kuota: kualitasnya bisa berbeda
+  if (cam.want) { sendQuality(); setCamPause(false); openCamera(); }
+}
+
+// Mode kamera <-> melihat layar laptop dengan kamera tetap jalan.
+function showCam(on) {
+  if (!cam.want) return;
+  closeSheet();
+  cam.view = on;
+  if (!on && !video.videoWidth) showMessage("Menunggu gambar pertama…");
+  send({ t: "view", on: !on });
+  camLayout();
+}
+function camLayout() {
+  const show = camShown();
+  if (show) { ime.blur(); releaseAll(); }
+  document.body.classList.toggle("cam", show);
+  $("cam").hidden = !show;
+  $(show ? "cam" : "stage").append($("toast")); // toast tampil di atas yang sedang terlihat
+  renderCam();
+}
+function renderCam() {
+  if (document.body.classList.contains("cam") !== camShown()) { camLayout(); return; }
+  const chip = $("camchip"), live = cam.on && cam.used && !cam.pause;
+  chip.hidden = !cam.want || camShown();
+  if (!cam.want) return;
+  const used = fmtBytes(Math.max(0, usage.session - cam.base)), rate = usage.rate > 0 ? "±" + fmtBytes(usage.rate * 3600) + "/jam" : "";
+  chip.textContent = "Kamera " + (live ? "nyala" : cam.pause ? "dijeda" : "siap");
+  chip.classList.toggle("live", live);
+  const top = $("camtop");
+  top.classList.toggle("live", live);
+  let head, sub;
+  if (!cam.on) [head, sub] = ["Menyambung ke " + deviceName() + "…", stoppedNote || connectNote];
+  else if (!cam.used) [head, sub] = ["Siap, belum dipakai", "Pilih “Kamera HP (kcgdesk)” di Zoom. HP belum mengirim gambar."];
+  else if (cam.pause) [head, sub] = ["Dijeda", "Gambar terakhir tetap tampil di " + camApp() + ". Terpakai " + used + "."];
+  else [head, sub] = ["Dipakai " + camApp(), [used, rate, cam.squeeze ? "sinyal lemah" : ""].filter(Boolean).join(" · ")];
+  top.replaceChildren(head, ...(sub ? [el("small", { text: sub })] : []));
+  const track = cam.stream && cam.stream.getVideoTracks()[0], caps = track && track.getCapabilities ? track.getCapabilities() : {};
+  $("camtorch").hidden = !caps.torch;
+  $("cambar").classList.toggle("torch", !!caps.torch);
+  $("camtorch").classList.toggle("on", cam.torch);
+  $("camtorch").setAttribute("aria-pressed", String(cam.torch));
+  $("campause").textContent = cam.pause ? "Lanjutkan" : "Jeda";
+  $("campause").classList.toggle("on", cam.pause);
+  $("campause").setAttribute("aria-pressed", String(cam.pause));
+  $("camq").textContent = "Kualitas: " + CAM_Q[camQ()].name;
+  $("camscreen").textContent = "Lihat layar " + deviceName();
+}
+$("camflip").onclick = () => {
+  cam.facing = cam.facing === "user" ? "environment" : "user";
+  pref.set("camface", cam.facing);
+  setCamPause(false);
+  openCamera();
+};
+$("camtorch").onclick = async () => {
+  const track = cam.stream && cam.stream.getVideoTracks()[0];
+  if (!track) return;
+  try { await track.applyConstraints({ advanced: [{ torch: !cam.torch }] }); cam.torch = !cam.torch; } catch (_) { toast("Senter tidak bisa dinyalakan"); }
+  renderCam();
+};
+$("campause").onclick = () => setCamPause(!cam.pause);
+$("camq").onclick = () => openSheet("camq");
+$("camscreen").onclick = () => showCam(false);
+$("camoff").onclick = () => setCam(false);
+$("camchip").onclick = () => showCam(true);
+
+function buildCamQuality(body) {
+  body.append(el("div", { class: "opts" }, ...Object.entries(CAM_Q).map(([id, q]) =>
+    option(q.name, q.desc + ". Paling banyak ±" + q.mb[camFormat()] + " MB per jam.", camQ() === id, () => {
+      const reopen = JSON.stringify(camAsk(CAM_Q[camQ()])) !== JSON.stringify(camAsk(q));
+      pref.set(camKey(), id);
+      closeSheet();
+      setCamPause(false);
+      if (reopen) openCamera(); else { if (cam.stream) cam.stream.getVideoTracks()[0].contentHint = q.hint; queueFeed(); }
+      renderCam();
+    }))), el("p", { class: "note", text: "Laptop memperbesar dan mempertajam gambarnya sebelum diberikan ke Zoom. HP hanya mengirim selama kameranya dipakai." +
+      (onQuota() ? " Pilihan ini untuk saat memakai kuota; di Wi-Fi yang sama dengan " + deviceName() + " diingat terpisah." : "") }));
+}
+function camOption() {
+  return option("Kamera HP", cam.want ? "Nyala: ketuk untuk membuka mode kamera"
+    : "Pakai kamera HP ini di Zoom, Meet, atau Discord di " + deviceName(), cam.want, () => setCam(true));
+}
+
+// Layar HP yang padam mematikan kamera, jadi dijaga tetap menyala.
+async function keepAwake(on) {
+  if (!on) { if (wakeLock) wakeLock.release().catch(() => {}); wakeLock = null; return; }
+  if (wakeLock || !navigator.wakeLock || document.hidden) return;
+  try {
+    const lock = wakeLock = await navigator.wakeLock.request("screen");
+    lock.onrelease = () => { if (wakeLock === lock) wakeLock = null; };
+  } catch (_) {}
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !cam.want) return;
+  keepAwake(true);
+  const track = cam.stream && cam.stream.getVideoTracks()[0];
+  if (!track || track.readyState === "ended") openCamera(); // browser menutupnya selagi halaman tidak terlihat
+});
 
 // ---------- koneksi WebRTC ----------
 function teardown(logout = false) {
@@ -497,7 +938,14 @@ function teardown(logout = false) {
   }
   stopMicStream(); // mic HP tidak dibiarkan terbuka selama terputus
   if (pc) { pc.onconnectionstatechange = null; pc.close(); }
-  pc = null; dc = null; viewerId = null; audioTx = null;
+  pc = null; dc = null; viewerId = null; audioTx = null; camTx = null;
+  cam.on = cam.used = false;
+  // Selama terputus tidak ada yang membalas; itu bukan ukuran untuk sambungan berikutnya.
+  cam.squeeze = 0;
+  camSignalReset();
+  autoNow = null;
+  renderCam();
+  renderBatt(null); // dikirim lagi setelah tersambung
   av.audio.on = av.mic.on = false;
   renderAV();
 }
@@ -512,8 +960,11 @@ function logout() {
   ime.blur();
   closeSheet();
   if (full) exitFull();
-  clip.last = null; // isi clipboard laptop tidak disimpan setelah keluar
-  $("clipbar").hidden = true;
+  forgetClip(); // isi clipboard laptop tidak disimpan setelah keluar
+  lapScreen.cap = lapScreen.off = lapLock.cap = false;
+  battLast = null;
+  typedAt = 0;
+  stopCam();
   av.mic.want = false;
   sound.pause();
   teardown(true);
@@ -537,6 +988,17 @@ function scheduleRetry(ms) {
   }, ms);
 }
 
+// Server STUN/TURN (kosong di LAN; lewat relay berisi TURN di VPS), dan apakah
+// komputernya sedang terkunci.
+async function fetchConfig() {
+  const res = await ask("config", { headers: { "Authorization": "Bearer " + secret } }, 5000);
+  if (res.ok) return res.json();
+  const err = new Error();
+  if (res.status === 401 || res.status === 429) err.rejected = res;
+  else err.message = (await res.text()).trim() || res.statusText;
+  throw err;
+}
+
 // fetch dengan batas waktu: jaringan HP yang baru bangun bisa menggantung lama.
 async function ask(path, opts, ms) {
   try {
@@ -550,9 +1012,86 @@ async function ask(path, opts, ms) {
   }
 }
 function connectFailed(err) {
+  connectNote = err.away ? err.message : "Gagal tersambung: " + err.message + ".";
+  renderCam();
   setStatus("Tidak tersambung", "bad");
   showMessage((stoppedNote || (err.away ? err.message : "Gagal tersambung: " + err.message + ".")) + " Mencoba lagi…");
   scheduleRetry(Date.now() < fastRetryUntil ? 700 : 3000);
+}
+
+// ---------- laptop terkunci ----------
+// Selama laptop terkunci tidak ada gambar: GNOME menutup berbagi layar. Halaman
+// ini menawarkan membuka kuncinya dengan password kcgdesk, dan bertanya berkala
+// supaya tersambung sendiri kalau dibuka di laptopnya.
+let lockCard = null;     // isi kartu yang sedang tampil: {el, note, can}
+let typedAt = 0;         // kapan password terakhir diketik di form masuk
+let lockMisses = 0;
+const lockShown = () => lockCard !== null && lockCard.el.isConnected && !overlay.hidden;
+function lockNote(cfg) {
+  const why = cfg.touched ? cap1(deviceName()) + " disentuh jam " +
+    new Date(cfg.touched).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + ", jadi langsung dikunci. " : "";
+  return why + (cfg.unlock ? (lockCard && !lockCard.input ? "" : "Masukkan password kcgdesk untuk membukanya.")
+    : "Buka kuncinya di " + deviceName() + "; setelah itu di sini tersambung sendiri.");
+}
+function showLocked(cfg) {
+  setStatus(cap1(deviceName()) + " terkunci", "wait");
+  video.srcObject = null;
+  waitUnlocked();
+  if (lockShown() && lockCard.can === !!cfg.unlock) return; // jangan menghapus password yang sedang diketik
+  const note = el("p"), card = el("div", { class: "card" }), title = el("strong", { text: cap1(deviceName()) + " terkunci" });
+  card.innerHTML = svgIcon('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>');
+  card.append(title, note);
+  lockCard = { el: card, can: !!cfg.unlock, input: null };
+  if (cfg.unlock) {
+    // Baru saja diketik untuk masuk: tidak perlu diketik dua kali.
+    if (Date.now() - typedAt > 120000) {
+      lockCard.input = el("input", { type: "password", autocomplete: "current-password", placeholder: "password kcgdesk", required: "", "aria-label": "Password kcgdesk" });
+    }
+    const btn = el("button", { class: "primary", text: "Buka kunci" });
+    const form = el("form", {}, ...(lockCard.input ? [lockCard.input] : []), btn);
+    form.onsubmit = (e) => { e.preventDefault(); unlock(lockCard.input ? lockCard.input.value : secret, note, btn); };
+    card.append(form, el("p", { text: "Kalau dibuka di " + deviceName() + "nya, di sini tersambung sendiri." }));
+  }
+  note.textContent = lockNote(cfg);
+  overlay.replaceChildren(card);
+  overlay.hidden = false;
+  renderCam();
+}
+async function unlock(password, note, btn) {
+  clearTimeout(retryTimer);
+  btn.disabled = true;
+  btn.textContent = "Membuka…";
+  const gen = connectGen;
+  let msg;
+  try {
+    const res = await ask("unlock", { method: "POST", headers: { "Authorization": "Bearer " + password } }, 15000);
+    if (gen !== connectGen) return;
+    if (res.ok) { secret = password; connect(); return; }
+    const text = (await res.text()).trim();
+    msg = res.status === 401 ? "Password salah, coba lagi." : cap1(text) + ".";
+  } catch (err) { msg = err.message; }
+  if (gen !== connectGen) return;
+  btn.disabled = false;
+  btn.textContent = "Buka kunci";
+  note.textContent = msg;
+  if (lockCard && lockCard.input) lockCard.input.select();
+  waitUnlocked();
+}
+function waitUnlocked(ms = 4000) {
+  clearTimeout(retryTimer);
+  const gen = connectGen;
+  retryTimer = setTimeout(async () => {
+    if (document.hidden) { retryHeld = true; return; }
+    let cfg = null, err = null;
+    try { cfg = await fetchConfig(); } catch (e) { err = e; }
+    if (gen !== connectGen || !wantConn) return;
+    if (cfg) {
+      lockMisses = 0;
+      if (cfg.locked) showLocked(cfg); else connect();
+    } else if (err.rejected && err.rejected.status === 401) rejected(err.rejected); // password diganti
+    else if (!err.rejected && ++lockMisses >= 3) { lockMisses = 0; connectFailed(err); } // mis. laptopnya tidur
+    else waitUnlocked();
+  }, ms);
 }
 
 // ---------- HP dibuka lagi ----------
@@ -565,6 +1104,7 @@ let wantConn = false;       // pengguna ingin tersambung (bukan di form password
 let connectAt = 0;          // kapan connect() terakhir dimulai
 let fastRetryUntil = 0;     // sesaat setelah HP dibuka, percobaan dibuat lebih rapat
 let stoppedNote = "";       // berbagi layar dihentikan dari laptop (pesan "stopped")
+let connectNote = "";       // sebab percobaan terakhir gagal, untuk mode kamera
 let retryHeld = false;      // percobaan ditahan karena halaman tidak dilihat
 let lastTick = Date.now(), slept = 0, checking = false;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -578,6 +1118,7 @@ async function shownFrames(conn) {
 }
 // gap: berapa lama halaman ini berhenti (ms).
 async function checkAlive(gap) {
+  if (lockShown()) { waitUnlocked(0); return; }
   if (!wantConn || checking || document.hidden || Date.now() - connectAt < 3000) return;
   checking = true;
   try {
@@ -585,6 +1126,7 @@ async function checkAlive(gap) {
     if (gap < AGENT_GIVES_UP) {
       if ((st === "new" || st === "connecting") && Date.now() - connectAt < 25000) return; // sedang menyambung
       if (st === "connected") {
+        if (camShown()) return; // layar laptop memang tidak dikirim
         await pause(250); // paket yang tertahan selama tidur masuk sekaligus; jangan dihitung
         const before = await shownFrames(conn);
         await pause(400);
@@ -606,7 +1148,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   const gap = Math.max(slept, Date.now() - lastTick);
   slept = 0;
-  if (retryHeld && wantConn) { fastRetryUntil = Date.now() + 15000; connect(); } else checkAlive(gap);
+  if (retryHeld && wantConn && !lockShown()) { fastRetryUntil = Date.now() + 15000; connect(); } else checkAlive(gap);
 });
 window.addEventListener("pageshow", (e) => { if (e.persisted) checkAlive(AGENT_GIVES_UP); });
 window.addEventListener("online", () => { if (!pc || pc.connectionState !== "connected") checkAlive(AGENT_GIVES_UP); });
@@ -628,24 +1170,23 @@ async function connect() {
   wantConn = true;
   retryHeld = false;
   connectAt = Date.now();
+  renderCam();
   setStatus("Menghubungkan…", "wait");
   showMessage(stoppedNote ? stoppedNote + " Mencoba lagi…" : "Menghubungkan ke agent…");
   const gen = ++connectGen;
 
-  // Server STUN/TURN: kosong di LAN; lewat relay berisi TURN di VPS.
-  let iceServers = [];
+  let cfg;
   try {
-    const res = await ask("config", { headers: { "Authorization": "Bearer " + secret } }, 5000);
-    if (gen !== connectGen) return;
-    if (res.status === 401 || res.status === 429) { await rejected(res); return; }
-    if (!res.ok) throw new Error((await res.text()).trim() || res.statusText);
-    iceServers = (await res.json()).iceServers || [];
+    cfg = await fetchConfig();
   } catch (err) {
     if (gen !== connectGen) return;
-    connectFailed(err);
+    if (err.rejected) await rejected(err.rejected); else connectFailed(err);
     return;
   }
   if (gen !== connectGen) return;
+  lapAV1 = !!cfg.av1;
+  if (cfg.locked) { showLocked(cfg); return; }
+  const iceServers = cfg.iceServers || [];
 
   const conn = new RTCPeerConnection({ iceServers, iceTransportPolicy: forceRelay ? "relay" : "all" });
   pc = conn;
@@ -658,9 +1199,11 @@ async function connect() {
   } catch (_) { /* browser lama: biarkan negosiasi default */ }
   // Audio dua arah: suara laptop masuk, mic HP keluar (track dipasang saat Mic nyala).
   audioTx = conn.addTransceiver("audio", { direction: "sendrecv" });
+  // Kamera HP keluar; tracknya dipasang selama ada aplikasi di laptop yang memakainya.
+  camTx = touchUI ? addCamera(conn) : null;
 
   dc = conn.createDataChannel("input", { ordered: true });
-  dc.onopen = () => { if (quality) send({ t: "q", p: quality }); };
+  dc.onopen = () => { lastQuota = onQuota(); sendQuality(); };
   dc.onmessage = (e) => {
     let m;
     try { m = JSON.parse(e.data); } catch (_) { return; }
@@ -670,8 +1213,24 @@ async function connect() {
       clip.why = m.clipwhy || "";
       if (m.os && m.os !== remoteOS) { remoteOS = m.os; pref.set("os", m.os); applyOS(); if (sheetName) openSheet(sheetName); }
     }
-    if (m.t === "q") { quality = m.p; if (sheetName === "quality" || sheetName === "menu") openSheet(sheetName); }
+    if (m.t === "q") qualityMessage(m);
     if (m.t === "size" || m.t === "audio" || m.t === "mic") avMessage(m);
+    if (m.t === "size" || m.t === "screen") lapScreenMessage(m);
+    if (m.t === "net") { sameLan = !!m.lan; netChanged(); }
+    if (m.t === "batt") battMessage(m);
+    if (m.t === "pong") { ping.rtt = (performance.now() - ping.at) / 1000; ping.at = 0; }
+    if (m.t === "size" || m.t === "cam") camMessage(m);
+    if (m.t === "lock" && m.err) toast(m.err, 4000);
+    if (m.t === "locked") { // berbagi layar ikut berhenti; keadaannya diambil lewat config
+      lapScreen.off = false;
+      teardown();
+      closeSheet();
+      video.srcObject = null; // gambar desktop terakhir tidak ditinggal di layar
+      setStatus(cap1(deviceName()) + " terkunci", "wait");
+      showMessage(cap1(deviceName()) + " terkunci.");
+      waitUnlocked(0);
+      return;
+    }
     if (m.t === "clip") clipMessage(m);
     if (m.t === "stopped") { // Stop ditekan di laptop, jadi kcgdesk di sana berhenti
       stoppedNote = "Berbagi layar dihentikan dari " + deviceName() + ". Untuk melanjutkan, klik Nyalakan lagi di notifikasi kcgdesk pada " + deviceName() + ".";
@@ -696,7 +1255,7 @@ async function connect() {
     const st = conn.connectionState;
     if (st === "connected") {
       setStatus("Terhubung", "ok");
-      stoppedNote = "";
+      stoppedNote = connectNote = "";
       slept = 0;
       if (!video.videoWidth) showMessage("Menunggu gambar pertama…");
       startStats();
@@ -715,7 +1274,8 @@ async function connect() {
     const res = await ask("offer", { // agent bisa butuh ±20 detik untuk membuka sesi berbagi layar
       method: "POST",
       headers: { "Authorization": "Bearer " + secret, "Content-Type": "application/json" },
-      body: JSON.stringify(conn.localDescription),
+      // view: selama jadi kamera, layar laptop tidak usah dikirim sejak awal
+      body: JSON.stringify({ type: "offer", sdp: conn.localDescription.sdp, view: !camShown(), net: netType() }),
     }, 30000);
     if (pc !== conn) return;
     if (res.status === 401 || res.status === 429) { teardown(); await rejected(res); return; }
@@ -723,7 +1283,10 @@ async function connect() {
     const answer = await res.json();
     if (pc !== conn) return;
     viewerId = answer.id;
-    await conn.setRemoteDescription({ type: answer.type, sdp: answer.sdp });
+    sameLan = answer.lan ?? null;
+    const heard = onQuota() ? liteMic(answer.sdp) : answer.sdp;
+    try { await conn.setRemoteDescription({ type: answer.type, sdp: camTx ? camQuiet(camFloor(heard)) : heard }); }
+    catch (_) { await conn.setRemoteDescription({ type: answer.type, sdp: answer.sdp }); } // browser menolak SDP yang diubah
   } catch (err) {
     if (pc !== conn) return;
     connectFailed(err);
@@ -758,20 +1321,22 @@ async function updateStats() {
   const conn = pc;
   const report = await conn.getStats();
   if (conn !== pc) return; // sudah sambung ulang selagi menunggu
-  let v = null, pair = null, transport = null;
+  let v = null, pair = null, transport = null, out = null;
   report.forEach((s) => {
+    if (s.type === "outbound-rtp" && s.kind === "video") out = s;
     if (s.type === "inbound-rtp" && s.kind === "video") v = s;
     if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded") pair = s;
     if (s.type === "transport" && s.bytesReceived != null) transport = s;
   });
   // Pemakaian data: semua yang lewat koneksi (video, suara, mic, input).
+  if (cam.want) { camSignal(); camLoad(out); }
   const io = transport || pair;
-  if (io) countUsage(conn, (io.bytesReceived || 0) + (io.bytesSent || 0));
+  if (io) countUsage(conn, (io.bytesReceived || 0) + (io.bytesSent || 0) + ((io.packetsReceived || 0) + (io.packetsSent || 0)) * WRAP);
   const parts = [];
   if (v) {
     // Gambar berhenti tapi koneksi belum dinyatakan putus: jangan tetap tertulis "Terhubung".
     if (v.packetsReceived !== rxPackets) { rxPackets = v.packetsReceived; rxAt = Date.now(); }
-    const stuck = rxPackets > 0 && Date.now() - rxAt > 1500;
+    const stuck = !camShown() && rxPackets > 0 && Date.now() - rxAt > 1500;
     if (stuck !== rxStuck) { rxStuck = stuck; setStatus(stuck ? "Menunggu gambar…" : "Terhubung", stuck ? "wait" : "ok"); }
     if (v.frameWidth) parts.push(`${v.frameWidth}×${v.frameHeight}`);
     if (v.framesPerSecond != null) parts.push(`${Math.round(v.framesPerSecond)} fps`);
@@ -794,8 +1359,10 @@ async function updateStats() {
 
 // ---------- pemakaian data ----------
 // Dari statistik WebRTC per koneksi (selisihnya, supaya sambung ulang tidak
-// terhitung dua kali). "Hari ini" disimpan di browser perangkat ini. Tambahan
-// dari Tailscale tidak terhitung, jadi hitungan operator bisa sedikit lebih besar.
+// terhitung dua kali). "Hari ini" disimpan di browser perangkat ini. Statistik itu
+// tidak menghitung pembungkus tiap paket, padahal untuk suara lebih besar daripada
+// isinya: IP dan UDP 28 byte, dan Tailscale membungkusnya sekali lagi dengan 60 byte.
+const WRAP = /^100\.|\.ts\.net$/.test(location.hostname) ? 88 : 28;
 const usage = { session: 0, rate: 0, conn: null, base: 0, at: 0, pending: 0, flushedAt: 0 };
 function todayKey() {
   const d = new Date();
@@ -835,11 +1402,13 @@ function buildUsage(body) {
   const row = (label, id) => el("tr", {}, el("td", { text: label }), el("td", { id }));
   body.append(el("h3", { text: "Pemakaian data" }),
     el("table", { class: "gest usage" }, row("Sesi ini", "use-session"), row("Hari ini", "use-today"), row("Sekarang", "use-rate")),
-    el("p", { class: "note", text: "Perkiraan dari koneksi kcgdesk. Hitungan operator bisa sedikit lebih besar karena tambahan dari Tailscale." }));
+    el("p", { class: "note", text: (onQuota() ? "Mode hemat nyala, karena HP ini tidak satu Wi-Fi dengan " + deviceName() + ". " : "") +
+      "Angkanya perkiraan, sudah termasuk tambahan dari Tailscale. Hitungan operator bisa sedikit berbeda." }));
   renderUsage();
 }
 // Memperbarui angka di Menu (kalau sedang terbuka).
 function renderUsage() {
+  renderCam();
   const s = $("use-session");
   if (!s) return;
   s.textContent = fmtBytes(usage.session);
@@ -853,11 +1422,11 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) flush
 
 // ---------- toast & panel menu ----------
 let toastTimer = 0;
-function toast(text) {
+function toast(text, ms = 1800) {
   const t = $("toast");
   t.textContent = text; t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 1800);
+  toastTimer = setTimeout(() => { t.hidden = true; }, ms);
 }
 
 function el(tag, props = {}, ...kids) {
@@ -884,6 +1453,7 @@ function openSheet(name) {
   $("sheet-title").textContent = s.title;
   const body = $("sheet-body");
   body.replaceChildren();
+  paintQuality = lapScreen.paint = null;
   s.build(body);
   $("sheet").hidden = false;
 }
@@ -898,20 +1468,64 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && sheetNam
 document.querySelectorAll("[data-sheet]").forEach((b) => { b.onclick = () => openSheet(b.dataset.sheet); });
 
 const QUALITIES = [
+  ["auto", "Otomatis", ""],
   ["hemat", "Hemat data", "720p · 15 fps · ±1,5 Mbps. Untuk data seluler atau sinyal lemah."],
   ["seimbang", "Seimbang", "1080p · 30 fps · ±4 Mbps."],
   ["tajam", "Tajam", "Resolusi asli · 60 fps · ±10 Mbps. Untuk Wi-Fi bagus."],
 ];
+// HP yang tidak satu Wi-Fi dengan laptop dianggap memakai kuota, dan semua yang
+// hemat menyala sendiri. Yang tahu adalah laptopnya (lan.go): hanya Chrome Android
+// yang menyebut jenis jaringannya, dan selama Tailscale menyala bisa keliru.
+let sameLan = null; // null = laptop belum atau tidak bisa memastikan
+const netType = () => (navigator.connection && navigator.connection.type) || "";
+function onQuota() {
+  if (netType() === "cellular" || (navigator.connection && navigator.connection.saveData)) return true;
+  return touchUI && sameLan === false;
+}
+// Otomatis: agent mengukur jaringannya dan memilih sendiri. Kalau memakai kuota,
+// paling tinggi Seimbang, karena Tajam bisa menghabiskan beberapa GB per jam.
+function sendQuality(moved = false) {
+  // Kameranya sendiri sudah memakai kuota: layar laptop cukup yang paling ringan.
+  if (cam.want && onQuota()) send({ t: "q", p: "auto", max: "ringan" });
+  else send(quality === "auto" ? { t: "q", p: "auto", max: onQuota() ? "seimbang" : "tajam", moved } : { t: "q", p: quality });
+}
+let lastNet = netType(), lastQuota = false; // yang terakhir diberitahukan ke laptop
+function netChanged() { // pindah jaringan, mis. dari data seluler ke Wi-Fi
+  const moved = netType() !== lastNet, quota = onQuota() !== lastQuota;
+  if (!moved && !quota) return;
+  lastNet = netType();
+  lastQuota = onQuota();
+  if (quality === "auto") sendQuality(true);
+  if (quota && av.audio.want) sendAV("audio");
+  if (quota) camNetChanged();
+  if (sheetName === "menu") openSheet("menu");
+}
+if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener("change", netChanged);
+function autoDesc() {
+  return "Mengikuti sinyal." + (quality === "auto" && autoNow ? ` Sekarang ${autoNow.h}p · ${autoNow.fps} fps.` : "") +
+    (onQuota() ? " Selama memakai kuota paling tinggi Seimbang." : "");
+}
+let paintQuality = null; // memperbarui pilihan di lembar yang terbuka, tanpa menyusunnya ulang
+function qualityMessage(m) {
+  if (!(cam.want && onQuota())) quality = m.p;
+  autoNow = m.p === "auto" && m.h ? { h: m.h, fps: m.fps } : null;
+  if (paintQuality) paintQuality();
+}
 function setQuality(id) {
   quality = id;
   pref.set("quality", id);
-  send({ t: "q", p: id });
+  sendQuality();
   toast("Kualitas: " + QUALITIES.find((q) => q[0] === id)[1]);
   closeSheet();
 }
 function buildQuality(body) {
-  body.append(el("div", { class: "opts" },
-    ...QUALITIES.map(([id, name, desc]) => option(name, desc, quality === id, () => setQuality(id)))));
+  const items = QUALITIES.map(([id, name, desc]) => option(name, desc || " ", false, () => setQuality(id)));
+  paintQuality = () => items.forEach((b, i) => {
+    b.classList.toggle("on", quality === QUALITIES[i][0]);
+    if (QUALITIES[i][0] === "auto") b.querySelector("small").textContent = autoDesc();
+  });
+  paintQuality();
+  body.append(el("div", { class: "opts" }, ...items));
 }
 
 // Pintasan yang biasanya "dimakan" browser/OS lokal (mis. Super/Win, Alt+Tab).
@@ -972,6 +1586,8 @@ function buildText(body) {
       if (new TextEncoder().encode(msg).length > 64000) { toast("Teks terlalu panjang untuk clipboard, pakai Ketik"); return; }
       if (!dc || dc.readyState !== "open") { toast("Belum tersambung"); return; }
       dc.send(msg);
+      clip.sent = ta.value;
+      clip.wait = null; // clipboard komputer sudah berganti isi
       closeSheet();
     } }));
   }
@@ -979,31 +1595,46 @@ function buildText(body) {
     ? "Tempel memakai clipboard " + deviceName() + ": cepat, cocok untuk teks panjang dan emoji. Ketik mengetik huruf demi huruf, untuk terminal atau kolom yang menolak tempel."
     : "Teks diketik ke jendela yang sedang aktif di " + osName() + ", seperti mengetik di keyboard." + (clip.why ? " " + clip.why : "");
   body.append(ta, el("p", { class: "note", text: note }), row);
-  if (!touchUI && clip.cap) body.append(el("h3", { text: "Clipboard" }), el("div", { class: "opts" }, clipNotifyOption()));
+  if (!touchUI && clip.cap) body.append(el("h3", { text: "Clipboard" }), el("div", { class: "opts" }, ...clipAutoOptions(), clipNotifyOption()));
   setTimeout(() => ta.focus(), 50);
 }
 
 // ---------- clipboard ----------
 // Teks yang disalin di komputer dikirim agent ({"t":"clip"}); bar kecil
-// menawarkan menyalinnya ke perangkat ini. Teks dari perangkat ini masuk ke
-// clipboard komputer lewat Kirim teks → Tempel.
-const clip = { cap: false, why: "", last: null, notify: pref.get("clipnotify", "1") === "1" };
+// menawarkan menyalinnya ke perangkat ini, atau Salin otomatis langsung
+// menyalinnya. Teks dari perangkat ini masuk ke clipboard komputer lewat
+// Kirim teks → Tempel.
+const clip = {
+  cap: false, why: "", last: null,
+  notify: pref.get("clipnotify", "1") === "1",
+  auto: pref.get("clipauto", "0") === "1",
+  wait: null,    // Salin otomatis: teks yang menunggu browser mengizinkan (sentuhan berikutnya)
+  sent: null,    // teks terakhir dari perangkat ini; tidak ditawarkan balik saat menyambung ulang
+  unseen: false, // ada teks baru selagi halaman ini tidak dilihat
+};
 let clipTimer = 0;
 const here = () => (touchUI ? "HP" : "komputer ini");
+const handsFree = touchUI ? "tanpa sentuhan" : "tanpa klik";
 const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-function clipPreview(s) {
+function clipPreview(s, max = 48) {
   const one = s.replace(/\s+/g, " ").trim();
-  return one.length > 48 ? one.slice(0, 47) + "…" : one;
+  return one.length > max ? one.slice(0, max - 1) + "…" : one;
 }
 function clipMessage(m) {
   if (m.err) { toast(m.err); return; }
   if (m.ok) { toast(m.paste ? "Ditempel di " + deviceName() : "Tersalin ke clipboard " + deviceName()); return; }
   if (typeof m.s !== "string") return;
-  clip.last = { s: m.s, secret: !!m.secret, cut: !!m.cut };
-  if (!m.init && clip.notify) showClipBar();
+  const known = m.s === clip.sent || (clip.last !== null && clip.last.s === m.s);
+  const c = clip.last = { s: m.s, secret: !!m.secret, cut: !!m.cut };
+  clip.wait = null; // digantikan teks yang lebih baru
+  // init = isi clipboard saat baru tersambung, entah kapan disalinnya: jangan
+  // menimpa clipboard perangkat ini, cukup ditawarkan (kalau Salin otomatis nyala).
+  if (!m.init) offerClip(c, clip.auto && !c.secret);
+  else if (clip.auto && !known) offerClip(c, false);
   if (sheetName === "menu") openSheet("menu");
 }
 function showClipBar() {
+  if (!clip.notify) return;
   const c = clip.last;
   $("clipmsg").textContent = cap1(deviceName()) + (c.secret ? " menyalin teks rahasia" : " menyalin: “" + clipPreview(c.s) + "”");
   $("clipcopy").textContent = "Salin ke " + here();
@@ -1011,31 +1642,116 @@ function showClipBar() {
   clearTimeout(clipTimer);
   clipTimer = setTimeout(() => { $("clipbar").hidden = true; }, 8000);
 }
+function forgetClip() {
+  clip.last = clip.wait = clip.sent = null;
+  clip.unseen = false;
+  $("clipbar").hidden = true;
+}
 // Salin ke clipboard perangkat ini. Di halaman HTTP navigator.clipboard tidak
-// ada, tapi execCommand("copy") masih diizinkan selama dipicu ketukan/klik.
-async function copyHere(text) {
+// ada, tapi execCommand("copy") masih diizinkan sesaat setelah ketukan/klik.
+// Isinya diberikan lewat event "copy", jadi fokus (keyboard HP, layar remote)
+// tidak berpindah. quiet: jangan memakai cara terakhir, yang memindahkan fokus.
+async function copyHere(text, quiet = false) {
   if (navigator.clipboard && window.isSecureContext) {
     try { await navigator.clipboard.writeText(text); return true; } catch (_) { /* coba cara lama */ }
   }
+  let ok = false, filled = false;
+  const fill = (e) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.type === "copy" && e.clipboardData) { e.clipboardData.setData("text/plain", text); filled = true; }
+  };
+  for (const t of ["beforecopy", "copy"]) document.addEventListener(t, fill, true);
+  try { ok = document.execCommand("copy") && filled; } catch (_) {}
+  for (const t of ["beforecopy", "copy"]) document.removeEventListener(t, fill, true);
+  if (ok || quiet) return ok;
+  const had = document.activeElement;
   const ta = el("textarea", { readonly: "", "aria-hidden": "true" });
   ta.value = text;
   ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
   $("app").append(ta); // di dalam #app supaya tetap jalan saat layar penuh
   ta.select();
   ta.setSelectionRange(0, text.length);
-  let ok = false;
   try { ok = document.execCommand("copy"); } catch (_) {}
   ta.remove();
-  if (!touchUI) stage.focus();
+  if (had && had !== document.body) had.focus({ preventScroll: true });
   return ok;
 }
 async function copyLastClip() {
   const c = clip.last;
   if (!c) return;
+  clip.wait = null;
   $("clipbar").hidden = true;
   const ok = await copyHere(c.s);
   toast(ok ? "Tersalin ke " + here() + (c.cut ? " (terpotong, maks 60 KB)" : "") : "Browser menolak menyalin");
   if (!touchUI && !sheetName) stage.focus(); // keyboard kembali ke komputer yang di-remote
+}
+
+// Salin otomatis. Browser mengizinkan halaman mengisi clipboard hanya sesaat
+// setelah disentuh/diklik/diketik (Chrome: 5 detik), kecuali izin clipboard sudah
+// diberikan (hanya bisa di HTTPS, hanya di Chrome dan turunannya). Kalau belum
+// boleh, teksnya menunggu sentuhan berikutnya di mana saja; bar tetap tampil.
+// Teks yang datang selagi halaman ini tidak dilihat hanya ditawarkan lewat bar:
+// clipboard perangkat ini mungkin sudah diisi aplikasi lain.
+const watching = () => !document.hidden && (touchUI || document.hasFocus());
+async function offerClip(c, auto) {
+  if (!watching()) {
+    clip.unseen = true;
+    if (!document.hidden) showClipBar(); // jendela lain sedang dipakai, tapi halaman ini mungkin terlihat
+    return;
+  }
+  if (auto) {
+    clip.wait = c;
+    if (await canCopyNow() && await copyWaiting(true)) return;
+    if (clip.wait !== c) return; // sementara itu disalin, diganti, atau halaman ditinggalkan
+  }
+  showClipBar();
+}
+async function canCopyNow() {
+  if (navigator.userActivation && navigator.userActivation.isActive) return true;
+  return window.isSecureContext && document.hasFocus() && await clipPermission() === "granted";
+}
+async function copyWaiting(quiet = false) {
+  const c = clip.wait;
+  if (!c) return false;
+  clip.wait = null;
+  if (!await copyHere(c.s, quiet)) {
+    if (clip.last !== c) return false;
+    if (watching()) clip.wait = c; else clip.unseen = true; // belum boleh: tunggu sentuhan berikutnya
+    return false;
+  }
+  if (clip.last === c) $("clipbar").hidden = true;
+  if (clip.notify) toast("Tersalin ke " + here() + ": “" + clipPreview(c.s, 32) + "”" + (c.cut ? " (terpotong, maks 60 KB)" : ""));
+  return true;
+}
+for (const t of ["pointerup", "touchend", "keydown"]) {
+  window.addEventListener(t, (e) => {
+    if (!clip.wait || (navigator.userActivation && !navigator.userActivation.isActive)) return;
+    if (e.target instanceof Element && e.target.closest("#clipbar")) return; // tombol bar menyalin sendiri
+    copyWaiting();
+  }, true);
+}
+function clipLeave() { if (clip.wait) { clip.wait = null; clip.unseen = true; } }
+async function clipReturn() {
+  if (!watching()) return;
+  if (clip.unseen) { clip.unseen = false; if (clip.last) showClipBar(); } else if (clip.wait && await canCopyNow()) copyWaiting(true);
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) clipLeave(); else clipReturn(); });
+window.addEventListener("focus", clipReturn);
+if (!touchUI) window.addEventListener("blur", clipLeave);
+
+// Izin clipboard browser: granted, prompt, atau denied; "" kalau browser ini
+// tidak punya izin itu (Firefox, Safari), jadi menyalin selalu butuh sentuhan.
+let clipPerm = ""; // jawaban terakhir, untuk tampilan
+async function clipPermission() {
+  try { clipPerm = (await navigator.permissions.query({ name: "clipboard-read" })).state; } catch (_) { clipPerm = ""; }
+  return clipPerm;
+}
+clipPermission();
+// Pertanyaan izinnya hanya bisa dimunculkan dengan membaca clipboard; hasilnya dibuang.
+async function askClipPermission() {
+  if (!window.isSecureContext || await clipPermission() !== "prompt") return;
+  try { await navigator.clipboard.readText(); } catch (_) {}
 }
 $("clipcopy").onclick = copyLastClip;
 // Ketukan di bar tidak boleh sampai ke layar remote (jadi klik di komputer),
@@ -1050,6 +1766,38 @@ function clipFromOption() {
   const c = clip.last;
   return option(c.secret ? "Teks rahasia" : clipPreview(c.s), "Dari " + deviceName() + " · ketuk untuk menyalin ke " + here(), false,
     () => { closeSheet(); copyLastClip(); });
+}
+// Saklar Salin otomatis, dan di bawahnya cara menghilangkan syarat sentuhan/klik.
+function clipAutoOptions() {
+  const label = (b, title, desc) => b.replaceChildren(title, el("small", { text: desc }));
+  const sw = option("", "", false, async () => {
+    clip.auto = !clip.auto;
+    pref.set("clipauto", clip.auto ? "1" : "0");
+    if (!clip.auto) clip.wait = null;
+    paint();
+    if (clip.auto) { await askClipPermission(); refresh(); }
+  });
+  const more = option("", "", false, async () => {
+    if (!window.isSecureContext) { openSheet("httpsclip"); return; }
+    await askClipPermission();
+    refresh();
+  });
+  const paint = () => {
+    const st = clipPerm, secure = window.isSecureContext, direct = secure && st === "granted";
+    sw.classList.toggle("on", clip.auto);
+    label(sw, "Salin otomatis ke " + here(), clip.auto
+      ? "Nyala: " + (direct ? "langsung masuk" : "masuk") + " ke clipboard " + here() + (direct ? "" : " begitu " + (touchUI ? "layar disentuh" : "kamu klik atau mengetik di sini"))
+      : "Mati" + (secure && st === "prompt" ? ". Saat dinyalakan, pilih Izinkan di pertanyaan browser" : ": salin lewat tombol di bar"));
+    // HTTPS hanya dilayani agent di Ubuntu (dan kcgdesk-relay, yang memang sudah HTTPS).
+    more.hidden = !clip.auto || direct || !st || (!secure && isWin());
+    if (!secure) label(more, "Salin " + handsFree + "…", "Perlu HTTPS dan izin clipboard di browser");
+    else if (st === "denied") label(more, "Izin clipboard ditolak browser", "Untuk menyalin " + handsFree + ", izinkan Clipboard di setelan situs (ikon di kiri alamat)");
+    else label(more, "Izinkan clipboard di browser", "Supaya langsung tersalin " + handsFree);
+  };
+  const refresh = async () => { await clipPermission(); paint(); };
+  paint();
+  refresh();
+  return [sw, more];
 }
 // Saklar bar kabar clipboard; diperbarui di tempat supaya isi lembar tidak hilang.
 function clipNotifyOption() {
@@ -1069,9 +1817,94 @@ function clipOptions() {
   const items = [];
   if (clip.last) items.push(clipFromOption());
   items.push(option("Kirim teks", clip.cap ? "Tempel atau ketik teks dari " + here() : "Ketik teks dari " + here(), false, () => openSheet("text")));
-  if (clip.cap) items.push(clipNotifyOption());
+  if (clip.cap) items.push(...clipAutoOptions(), clipNotifyOption());
   return items;
 }
+
+// Layar fisik laptop bisa dimatikan dari sini; gambarnya tetap dikirim. Layar
+// menyala lagi kalau diminta, atau kalau laptopnya disentuh. Dengan "Kunci kalau
+// disentuh", yang menyentuhnya hanya melihat layar kunci.
+const lapScreen = { cap: false, off: false, lock: false, fresh: false, paint: null };
+const lapLock = { cap: false, can: false }; // bisa dikunci; kuncinya bisa dibuka dari sini
+const touchLock = () => lapLock.cap && pref.get("touchlock", lapLock.can ? "1" : "0") === "1";
+function lapScreenMessage(m) {
+  if (m.t === "size") { // baru tersambung; keadaannya menyusul di pesan "screen"
+    lapScreen.cap = lapScreen.fresh = !!m.screen;
+    lapLock.cap = !!m.lock;
+    lapLock.can = !!m.unlock;
+    if (!m.screen) lapScreen.off = false;
+    return;
+  }
+  const was = lapScreen.off, first = lapScreen.fresh, name = "Layar " + deviceName();
+  lapScreen.off = !!m.off;
+  lapScreen.lock = !!m.lock;
+  lapScreen.fresh = false;
+  if (m.err) toast(m.err, 4000);
+  else if (lapScreen.off && !was) toast(name + (first ? " sedang mati" : " mati, di sini tetap jalan"), 3000);
+  else if (!lapScreen.off && was) toast(name + " menyala lagi" + (m.why === "touched" ? " karena disentuh" : ""), 3000);
+  if (lapScreen.paint) lapScreen.paint();
+}
+function lapScreenOptions() {
+  if (!lapScreen.cap && !lapLock.cap) return [];
+  const name = deviceName(), items = [];
+  const label = (b, title, desc) => b.replaceChildren(title, el("small", { text: desc }));
+  const power = option("", "", false, () => { send({ t: "screen", off: !lapScreen.off, lock: touchLock() }); closeSheet(); });
+  const guard = option("", "", false, () => {
+    pref.set("touchlock", touchLock() ? "0" : "1");
+    if (lapScreen.off) send({ t: "screen", off: true, lock: touchLock() });
+    lapScreen.paint();
+  });
+  if (lapScreen.cap) items.push(power);
+  if (lapScreen.cap && lapLock.cap) items.push(guard);
+  if (lapLock.cap) {
+    items.push(option("Kunci " + name, lapLock.can ? "Bisa dibuka lagi dari sini dengan password kcgdesk"
+      : "Hanya bisa dibuka lagi di " + name + "nya", false, () => { send({ t: "lock" }); closeSheet(); }));
+  }
+  lapScreen.paint = () => {
+    label(power, (lapScreen.off ? "Nyalakan" : "Matikan") + " layar " + name, lapScreen.off
+      ? "Sedang mati. " + (lapScreen.lock ? "Kalau " + name + " disentuh, langsung terkunci" : "Menyala juga kalau " + name + " disentuh")
+      : "Gelap seperti sleep, tapi di sini tetap jalan");
+    power.classList.toggle("on", lapScreen.off);
+    label(guard, "Kunci kalau disentuh", touchLock() ? "Nyala: selama layarnya mati, yang menyentuh hanya melihat layar kunci"
+      : "Mati: yang menyentuh langsung melihat desktop");
+    guard.classList.toggle("on", touchLock());
+  };
+  lapScreen.paint();
+  return [el("h3", { text: "Layar " + name }), el("div", { class: "opts" }, ...items)];
+}
+
+// Baterai laptop di bar atas, dan peringatan saat charger lepas atau baterai
+// menipis: laptop yang ditinggal dengan layar mati bisa kehabisan baterai.
+let battLast = null; // keadaan terakhir, juga dari koneksi sebelumnya
+const battLow = (b) => (b.plug ? 100 : b.pct <= 5 ? 5 : b.pct <= 10 ? 10 : b.pct <= 20 ? 20 : 100);
+function battText(b) {
+  const h = Math.floor(b.min / 60), left = [h ? h + " jam" : "", b.min % 60 ? (b.min % 60) + " menit" : ""].filter(Boolean).join(" ");
+  return "Baterai " + deviceName() + " " + b.pct + "%, " +
+    (b.plug ? (b.chg ? "sedang diisi" : "charger terpasang") : left ? "sisa ±" + left : "tidak dicolok");
+}
+function renderBatt(b) {
+  const box = $("batt");
+  box.hidden = !b;
+  document.body.classList.toggle("batt", !!b);
+  if (!b) return;
+  box.classList.toggle("plug", b.plug);
+  box.classList.toggle("low", battLow(b) < 100);
+  box.innerHTML = '<svg viewBox="0 0 24 13" aria-hidden="true"><rect x=".75" y=".75" width="19.5" height="11.5" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/>' +
+    '<rect x="21.5" y="4" width="2" height="5" rx="1" fill="currentColor"/><rect x="3" y="3" width="' + (15 * Math.max(b.pct, 4) / 100).toFixed(1) +
+    '" height="7" rx="1.2" fill="currentColor"/>' + (b.plug ? '<path d="M11.6 1.6 7.4 7.2h2.7l-.7 4.2 4.2-5.6h-2.7z" fill="currentColor" stroke="var(--bar)" stroke-width="1.4" paint-order="stroke"/>' : "") + "</svg>";
+  box.append(b.pct + "%");
+  box.title = battText(b);
+  box.setAttribute("aria-label", battText(b));
+}
+function battMessage(m) {
+  const was = battLast, name = deviceName();
+  const b = battLast = { pct: m.pct, plug: !!m.plug, chg: !!m.chg, min: m.min || 0 };
+  renderBatt(b);
+  if (battLow(b) < (was ? battLow(was) : 100)) toast("Baterai " + name + " tinggal " + b.pct + "%" + (b.pct <= 5 ? ", segera colok chargernya" : ""), 6000);
+  else if (was && was.plug && !b.plug) toast("Charger " + name + " lepas, baterai " + b.pct + "%", 4000);
+  else if (was && !was.plug && b.plug) toast("Charger " + name + " terpasang", 3000);
+}
+$("batt").onclick = () => { if (battLast) toast(battText(battLast), 3000); };
 
 function statsToggle() {
   return option(showStats ? "Sembunyikan statistik" : "Tampilkan statistik", "", false, () => {
@@ -1085,6 +1918,7 @@ function buildView(body) {
   body.append(el("div", { class: "opts" },
     option("Pas layar", "Seluruh layar " + osName() + " terlihat.", viewMode === "fit", () => { setViewMode("fit"); closeSheet(); }),
     option("Ukuran asli (1:1)", "Lebih tajam; tampilan bergeser mengikuti mouse.", viewMode === "native", () => { setViewMode("native"); closeSheet(); })),
+    ...lapScreenOptions(),
     el("h3", { text: "Lainnya" }), el("div", { class: "opts" }, statsToggle()));
 }
 
@@ -1100,6 +1934,8 @@ function avOptions() {
 function buildMenu(body) {
   const avs = avOptions();
   if (avs.length) body.append(el("h3", { text: "Suara" }), el("div", { class: "opts two" }, ...avs));
+  if (touchUI && !isWin()) body.append(el("h3", { text: "Kamera HP" }), el("div", { class: "opts" }, camOption()));
+  body.append(...lapScreenOptions());
   body.append(el("h3", { text: "Clipboard" }), el("div", { class: "opts" }, ...clipOptions()));
   if (!clip.cap && clip.why) body.append(el("p", { class: "note", text: clip.why }));
   body.append(el("h3", { text: "Kualitas gambar" }));
@@ -1191,7 +2027,17 @@ const SHEETS = {
   menu: { title: "Menu", build: buildMenu },
   help: { title: "Bantuan gestur", build: buildHelp },
   mode: { title: "Mode kontrol", build: buildMode },
-  https: { title: "Mic butuh HTTPS", build: buildHttps },
+  https: { title: "Mic butuh HTTPS", build: (body) => buildHttps(body, "mic") },
+  httpscam: { title: "Kamera butuh HTTPS", build: (body) => {
+    buildHttps(body, "kamera");
+    body.firstChild.after(el("p", { text: "Di sana, buka lagi Menu, ketuk Kamera HP, lalu izinkan kameranya." }));
+  } },
+  camq: { title: "Kualitas kamera", build: buildCamQuality },
+  camwhy: { title: "Kamera HP", build: (body) => body.append(el("p", { text: cam.why })) },
+  httpsclip: { title: "Salin " + handsFree, build: (body) => {
+    buildHttps(body, "menyalin " + handsFree);
+    body.firstChild.after(el("p", { text: "Di sana, nyalakan lagi Salin otomatis, lalu pilih Izinkan saat browser bertanya soal clipboard." }));
+  } },
 };
 
 // ---------- geometri & zoom ----------

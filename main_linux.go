@@ -8,6 +8,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -23,6 +24,9 @@ const (
 	defaultEncoder = "auto"
 	encoderHelp    = "encoder H.264: auto (VA-API kalau GPU bisa, selain itu openh264), va (GPU), atau openh264 (CPU)"
 )
+
+// hiddenProc: hanya berarti di Windows (proses anak tanpa jendela konsol).
+func hiddenProc() *syscall.SysProcAttr { return nil }
 
 func run(o options) {
 	log.SetFlags(log.Ltime)
@@ -46,6 +50,19 @@ func run(o options) {
 		}
 		return
 	}
+
+	// Paling awal, sebelum langkah lain bisa gagal: kalau kcgdesk sebelumnya
+	// mati mendadak selagi layar laptop gelap, nyalakan lagi.
+	panel, err := newMutterPanel()
+	if err != nil {
+		log.Fatalf("session bus: %v (jalankan di dalam sesi grafis yang sudah login)", err)
+	}
+	layar := newScreenOff(panel, filepath.Join(cfgDir, "kcgdesk", "screen-off.json"))
+	layar.Recover()
+	// Aplikasi kcgdesk di laptop meminta lewat sinyal: USR1 = matikan layar,
+	// USR2 = nyalakan lagi. Tanpa Notify, sinyal ini mematikan proses.
+	screenSig := make(chan os.Signal, 1)
+	signal.Notify(screenSig, syscall.SIGUSR1, syscall.SIGUSR2)
 
 	token := o.token
 	if token == "" {
@@ -79,14 +96,18 @@ func run(o options) {
 	if o.reset {
 		_ = os.Remove(tokenFile)
 	}
-	portal, err := NewPortal(tokenFile)
+	portal, err := NewPortal(tokenFile, panel.Locked)
 	if err != nil {
 		log.Fatalf("portal: %v", err)
 	}
 	// Pastikan izin berbagi layar tersimpan & berlaku sekarang, selagi ada
 	// orang di depan laptop. Setelah ini layar baru dibagikan saat ada yang
 	// tersambung.
-	if err := portal.Setup(); err != nil {
+	if err := portal.Setup(); errors.Is(err, errLocked) {
+		// Mis. kcgdesk mulai ulang selagi laptop terkunci: tetap jalan, supaya HP
+		// bisa membuka kuncinya.
+		log.Println("portal: layar terkunci; izin berbagi layar baru dipakai setelah kuncinya dibuka")
+	} else if err != nil {
 		log.Fatalf("portal: %v", err)
 	}
 	starter, err := newGstStarter(portal, o.encoder)
@@ -112,10 +133,25 @@ func run(o options) {
 	status.SetClipboard(portal.ClipboardState())
 	portal.OnClipboardState = status.SetClipboard
 
+	panel.remote = portal.RemoteInput
+	var screen screenSwitch // mode layar mati; nil = tidak didukung
+	if err := layar.Supported(); err != nil {
+		log.Printf("layar: tidak bisa dimatikan lewat kcgdesk di laptop ini: %v", err)
+	} else {
+		screen = layar
+		status.SetScreen(false)
+	}
+
+	// DESK_UNLOCK=0: kunci laptop tidak boleh dibuka dari HP. "Kunci kalau
+	// disentuh" hanya bawaan kalau HP bisa membukanya lagi.
+	noUnlock := os.Getenv("DESK_UNLOCK") == "0"
+	canUnlock := access.passwordMode() && !noUnlock
+	status.SetUnlock(canUnlock)
 	a, err := startViewerAgent(agentParams{ln: ln, tsOnly: tsOnly, access: access, desk: portal,
 		starter: starter, bitrate: o.bitrate, fps: o.fps, relayURL: o.relayURL, relayKey: relayKey,
-		audio: newAudioBackend(), clip: portal, certDir: filepath.Join(cfgDir, "kcgdesk"),
-		onViewers: status.SetViewers, onAV: status.SetAV})
+		audio: newAudioBackend(), clip: portal, screen: screen, lock: layar, noUnlock: noUnlock,
+		battery: newBatteryReader(panel.sys), lan: sameNetwork, camera: newCameraBackend(), onCamera: status.SetCamera, certDir: filepath.Join(cfgDir, "kcgdesk"),
+		onViewers: status.SetViewers, onAV: status.SetAV, onScreen: status.SetScreen})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -130,16 +166,26 @@ loop:
 		case <-sig:
 			log.Println("berhenti")
 			break loop
+		case sg := <-screenSig:
+			if screen == nil {
+				continue
+			}
+			go func() {
+				if err := screen.Set(sg == syscall.SIGUSR1, canUnlock); err != nil {
+					log.Printf("layar: gagal dimatikan: %v", err)
+				}
+			}()
 		case err := <-a.Served:
+			layar.Close()
 			log.Fatal(err)
 		case <-portal.Closed:
 			// GNOME menutup berbagi layar yang sedang aktif.
-			time.Sleep(500 * time.Millisecond) // beri waktu status kunci layar ter-update
-			if portal.ScreenLocked() {
+			if panel.waitLocked(true, time.Second) {
 				// Layar dikunci: semua sesi remote ditutup GNOME. kcgdesk tetap
-				// jalan; viewer akan tersambung lagi setelah layar dibuka.
-				log.Println("layar terkunci: berbagi layar dihentikan GNOME; viewer diputus sampai layar dibuka")
-				a.DisconnectAll()
+				// jalan; viewer bisa membuka kuncinya, atau tersambung lagi
+				// setelah dibuka di laptopnya.
+				log.Println("layar terkunci: berbagi layar dihentikan GNOME; viewer diputus sampai kuncinya dibuka")
+				a.AnnounceLocked()
 				continue
 			}
 			// Tombol Stop di indikator: hormati orang di depan laptop. Keluar
@@ -152,6 +198,7 @@ loop:
 			break loop
 		}
 	}
+	layar.Close()
 	a.Close()
 	status.Remove()
 	portal.Close()

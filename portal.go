@@ -62,13 +62,61 @@ type Portal struct {
 	// (lihat ClipboardState); untuk aplikasi kcgdesk di laptop.
 	OnClipboardState func(state string)
 
-	openMu  sync.Mutex // satu pembukaan sesi pada satu waktu
-	mu      sync.Mutex // melindungi field di bawah
+	locked  func() bool // layar GNOME sedang terkunci
+	openMu  sync.Mutex  // satu pembukaan sesi pada satu waktu
+	mu      sync.Mutex  // melindungi field di bawah
 	session dbus.ObjectPath
 	stream  Stream
 	ours    map[dbus.ObjectPath]bool // sesi yang sengaja kita tutup sendiri
 	waiters map[dbus.ObjectPath]chan *dbus.Signal
 	clip    portalClip // clipboard sesi (portal_clipboard.go)
+	input   remoteInput
+}
+
+// remoteInput mencatat input yang dikirim HP. GNOME hanya tahu kapan input
+// terakhir masuk, bukan asalnya; dengan catatan ini mode layar mati bisa
+// membedakan sentuhan di laptop dari input HP (lihat screenoff.go).
+type remoteInput struct {
+	mu   sync.Mutex
+	busy int            // panggilan ke GNOME yang belum dijawab
+	keys map[int32]bool // tombol keyboard yang sedang ditahan
+	last time.Time
+}
+
+func (r *remoteInput) sending(delta int) {
+	r.mu.Lock()
+	r.busy += delta
+	r.last = time.Now()
+	r.mu.Unlock()
+}
+
+func (r *remoteInput) key(code int32, pressed bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !pressed {
+		delete(r.keys, code)
+		return
+	}
+	if r.keys == nil {
+		r.keys = map[int32]bool{}
+	}
+	r.keys[code] = true
+}
+
+func (r *remoteInput) reset() {
+	r.mu.Lock()
+	r.keys = nil // GNOME melepas semua tombol saat sesi ditutup
+	r.mu.Unlock()
+}
+
+// RemoteInput: kapan HP terakhir mengirim input, dan apakah inputnya masih
+// berlangsung (tombol keyboard ditahan paling lama semenit, supaya tombol yang
+// tersangkut tidak membuat laptop mengabaikan sentuhan selamanya).
+func (p *Portal) RemoteInput() (last time.Time, held bool) {
+	r := &p.input
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.last, r.busy > 0 || (len(r.keys) > 0 && time.Since(r.last) < time.Minute)
 }
 
 func newToken() string {
@@ -78,7 +126,8 @@ func newToken() string {
 }
 
 // NewPortal menyambung ke session bus. Belum ada sesi berbagi layar yang dibuka.
-func NewPortal(tokenFile string) (*Portal, error) {
+// locked: apakah layar GNOME sedang terkunci.
+func NewPortal(tokenFile string, locked func() bool) (*Portal, error) {
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
 		return nil, fmt.Errorf("session bus: %w (jalankan di dalam sesi grafis yang sudah login)", err)
@@ -88,6 +137,7 @@ func NewPortal(tokenFile string) (*Portal, error) {
 		obj:       conn.Object(portalDest, portalPath),
 		sender:    strings.ReplaceAll(strings.TrimPrefix(conn.Names()[0], ":"), ".", "_"),
 		tokenFile: tokenFile,
+		locked:    locked,
 		Closed:    make(chan struct{}, 1),
 		ours:      map[dbus.ObjectPath]bool{},
 		waiters:   map[dbus.ObjectPath]chan *dbus.Signal{},
@@ -132,7 +182,7 @@ func (p *Portal) open(startTimeout time.Duration, quiet bool) error {
 	if p.Active() {
 		return nil
 	}
-	if p.ScreenLocked() {
+	if p.locked() {
 		return errLocked // GNOME menolak sesi remote baru selama layar terkunci
 	}
 
@@ -274,6 +324,7 @@ func (p *Portal) closeCurrent(quiet bool) {
 	s := p.session
 	p.session = ""
 	p.mu.Unlock()
+	p.input.reset()
 	if s == "" {
 		return
 	}
@@ -329,6 +380,7 @@ func (p *Portal) dispatch(signals chan *dbus.Signal) {
 			}
 			p.mu.Unlock()
 			if current && !ours {
+				p.input.reset()
 				p.clipSessionEnded()
 				if p.OnSharing != nil {
 					p.OnSharing(false)
@@ -444,6 +496,8 @@ func (p *Portal) notify(method string, args ...interface{}) error {
 	if err != nil {
 		return err
 	}
+	p.input.sending(1)
+	defer p.input.sending(-1)
 	return p.obj.Call(ifaceRD+"."+method, 0, append([]interface{}{s}, args...)...).Err
 }
 
@@ -454,6 +508,8 @@ func (p *Portal) PointerMotion(nx, ny float64) error {
 		return err
 	}
 	x, y := nx*float64(st.Width-1), ny*float64(st.Height-1)
+	p.input.sending(1)
+	defer p.input.sending(-1)
 	return p.obj.Call(ifaceRD+".NotifyPointerMotionAbsolute", 0, s, noOpts, st.NodeID, x, y).Err
 }
 
@@ -474,6 +530,7 @@ func (p *Portal) PointerAxisDiscrete(axis uint32, steps int32) error {
 }
 
 func (p *Portal) KeyboardKeycode(code int32, pressed bool) error {
+	p.input.key(code, pressed)
 	return p.notify("NotifyKeyboardKeycode", noOpts, code, boolState(pressed))
 }
 
@@ -506,14 +563,6 @@ func runeToKeysym(r rune) int32 {
 	default:
 		return 0x01000000 | int32(r)
 	}
-}
-
-// ScreenLocked: apakah layar GNOME sedang terkunci.
-func (p *Portal) ScreenLocked() bool {
-	var active bool
-	err := p.conn.Object("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver").
-		Call("org.gnome.ScreenSaver.GetActive", 0).Store(&active)
-	return err == nil && active
 }
 
 func (p *Portal) Close() {

@@ -39,9 +39,11 @@ var errNoAudio = errors.New("belum tersedia di komputer ini")
 
 // audioBackend: penangkap suara dan mic virtual; beda per sistem operasi.
 type audioBackend interface {
-	Caps() (audio, mic bool)          // fitur yang tersedia di komputer ini
-	StartCapture() (rtpStream, error) // suara komputer -> paket Opus RTP (pt 111)
-	StartMic() (micSink, error)       // mic virtual yang menerima paket Opus RTP
+	Caps() (audio, mic bool) // fitur yang tersedia di komputer ini
+	// StartCapture: suara komputer -> paket Opus RTP (pt 111). lite: seirit
+	// mungkin, untuk HP yang memakai data seluler.
+	StartCapture(lite bool) (rtpStream, error)
+	StartMic() (micSink, error) // mic virtual yang menerima paket Opus RTP
 }
 
 // micSink: proses mic virtual yang sedang jalan.
@@ -55,24 +57,25 @@ type micSink interface {
 // noAudio: komputer tanpa fitur suara dan mic.
 type noAudio struct{}
 
-func (noAudio) Caps() (bool, bool)               { return false, false }
-func (noAudio) StartCapture() (rtpStream, error) { return nil, errNoAudio }
-func (noAudio) StartMic() (micSink, error)       { return nil, errNoAudio }
+func (noAudio) Caps() (bool, bool)                   { return false, false }
+func (noAudio) StartCapture(bool) (rtpStream, error) { return nil, errNoAudio }
+func (noAudio) StartMic() (micSink, error)           { return nil, errNoAudio }
 
-// avRequest mengenali {"t":"audio","on":true} dan {"t":"mic","on":false}
-// dari data channel.
-func avRequest(data []byte) (kind string, on bool, ok bool) {
+// avRequest mengenali {"t":"audio","on":true,"lite":true} dan
+// {"t":"mic","on":false} dari data channel.
+func avRequest(data []byte) (kind string, on, lite, ok bool) {
 	if !bytes.Contains(data, []byte(`"t":"audio"`)) && !bytes.Contains(data, []byte(`"t":"mic"`)) {
-		return "", false, false
+		return "", false, false, false
 	}
 	var m struct {
-		T  string `json:"t"`
-		On bool   `json:"on"`
+		T    string `json:"t"`
+		On   bool   `json:"on"`
+		Lite bool   `json:"lite"`
 	}
 	if err := json.Unmarshal(data, &m); err != nil || (m.T != "audio" && m.T != "mic") {
-		return "", false, false
+		return "", false, false, false
 	}
-	return m.T, m.On, true
+	return m.T, m.On, m.Lite, true
 }
 
 // avReply: kabar ke viewer, mis. {"t":"mic","on":false,"err":"..."}.
@@ -127,7 +130,8 @@ type audioCapturer struct {
 	retryBase time.Duration // jeda mulai ulang pertama (lalu 2x, 4x)
 
 	mu      sync.Mutex
-	want    map[string]bool // id viewer yang menyalakan Suara
+	want    map[string]bool // id viewer yang menyalakan Suara -> meminta yang irit
+	lite    bool            // proses yang sedang jalan versi irit
 	gen     int             // naik setiap start/stop; proses lama tahu dirinya usang
 	proc    rtpStream
 	stopped bool
@@ -142,34 +146,57 @@ func newAudioCapturer(b audioBackend, track *webrtc.TrackLocalStaticRTP) *audioC
 		splice: rtpSplice{clock: 48000}}
 }
 
-// Set menyalakan/mematikan Suara untuk satu viewer. Error kalau proses
+// Set menyalakan/mematikan Suara untuk satu viewer. Suaranya dipakai bersama,
+// jadi baru irit kalau semua pendengarnya memintanya (lite). Error kalau proses
 // penangkap suara tidak bisa dijalankan.
-func (a *audioCapturer) Set(id string, on bool) error {
+func (a *audioCapturer) Set(id string, on, lite bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.stopped {
 		return errStopping
 	}
+	_, listening := a.want[id]
 	if !on {
-		if a.want[id] {
+		if listening {
 			delete(a.want, id)
 			if len(a.want) == 0 && a.killLocked() {
 				log.Println("audio: penangkap suara dihentikan (tidak ada yang mendengarkan)")
 			}
 		}
+		a.adjustLocked()
 		return nil
 	}
-	if a.want[id] {
-		return nil
-	}
-	if a.proc == nil {
+	a.want[id] = lite
+	if a.proc == nil && !listening {
 		a.fails = 0
 		if err := a.startLocked(); err != nil {
+			delete(a.want, id)
 			return err
 		}
 	}
-	a.want[id] = true
+	a.adjustLocked()
 	return nil
+}
+
+func (a *audioCapturer) wantLite() bool {
+	for _, lite := range a.want {
+		if !lite {
+			return false
+		}
+	}
+	return len(a.want) > 0
+}
+
+// adjustLocked mengganti proses kalau kebutuhannya berubah dari irit ke biasa
+// atau sebaliknya.
+func (a *audioCapturer) adjustLocked() {
+	if a.proc == nil || a.lite == a.wantLite() {
+		return
+	}
+	a.killLocked()
+	if err := a.startLocked(); err != nil {
+		a.failedLocked(a.gen, false, err)
+	}
 }
 
 // Listeners: jumlah viewer yang menyalakan Suara.
@@ -190,11 +217,12 @@ func (a *audioCapturer) Stop() {
 func (a *audioCapturer) startLocked() error {
 	a.gen++
 	gen := a.gen
-	proc, err := a.backend.StartCapture()
+	lite := a.wantLite()
+	proc, err := a.backend.StartCapture(lite)
 	if err != nil {
 		return err
 	}
-	a.proc = proc
+	a.proc, a.lite = proc, lite
 	a.active.Store(int64(gen))
 	log.Printf("audio: penangkap suara jalan (%s)", proc.Desc())
 	go a.pump(gen, proc)
@@ -460,11 +488,11 @@ func (s *server) stopAudio() {
 
 // setAV menjalankan permintaan Suara/Mic dari viewer id, lalu membalas lewat
 // data channel-nya dengan keadaan yang berlaku.
-func (s *server) setAV(id, who, kind string, on bool, dc *webrtc.DataChannel) {
+func (s *server) setAV(id, who, kind string, on, lite bool, dc *webrtc.DataChannel) {
 	var err error
 	switch {
 	case kind == "audio" && s.acap != nil:
-		err = s.acap.Set(id, on)
+		err = s.acap.Set(id, on, lite)
 	case kind == "mic" && s.mic != nil:
 		var prev string
 		prev, err = s.mic.Set(id, on)
@@ -492,7 +520,7 @@ func (s *server) dropAV(id string) {
 	delete(s.chans, id)
 	s.mu.Unlock()
 	if s.acap != nil {
-		_ = s.acap.Set(id, false)
+		_ = s.acap.Set(id, false, false)
 	}
 	if s.mic != nil {
 		_, _ = s.mic.Set(id, false)

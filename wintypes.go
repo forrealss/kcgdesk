@@ -161,3 +161,24 @@ func (w *wheelAccum) add(px float64) int32 {
 	w.acc -= float64(n)
 	return n
 }
+
+// SYSTEM_POWER_STATUS dari GetSystemPowerStatus, 12 byte.
+type systemPowerStatus struct {
+	ACLine      byte // 0 = baterai, 1 = dicolok, 255 = tidak diketahui
+	Flag        byte // bit 8 = sedang diisi, 128 = tidak ada baterai, 255 = tidak diketahui
+	Percent     byte // 255 = tidak diketahui
+	SystemFlag  byte
+	Seconds     uint32 // sisa waktu; 0xffffffff = tidak diketahui
+	FullSeconds uint32
+}
+
+func (p systemPowerStatus) battery() (batteryInfo, bool) {
+	if p.Flag&128 != 0 || p.Percent > 100 { // 255 juga memuat bit 128
+		return batteryInfo{}, false
+	}
+	b := batteryInfo{Pct: int(p.Percent), Plugged: p.ACLine != 0, Charging: p.Flag&8 != 0}
+	if !b.Plugged && p.Seconds != 0xffffffff {
+		b.Minutes = int(p.Seconds / 60)
+	}
+	return b, true
+}

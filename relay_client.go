@@ -120,7 +120,7 @@ func (s *server) relayOnce(ctx context.Context, url, key string) error {
 				if ok, _ := s.auth.check(m.Auth, "relay "+m.From); !ok {
 					log.Printf("viewer relay %s: token salah", m.From)
 					reply.Error = "token salah"
-				} else if sdp, id, err := s.newViewer(m.SDP, m.ICEServers, "relay "+m.From); err != nil {
+				} else if sdp, id, err := s.newViewer(m.SDP, m.ICEServers, "relay "+m.From, false); err != nil {
 					reply.Error = err.Error()
 				} else {
 					reply.SDP, reply.Viewer = sdp, id

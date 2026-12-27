@@ -56,7 +56,7 @@ Unduh file untuk sistemmu di bagian [Download](#download).
 Setelah kcgdesk menyala, alamat dan QR untuk HP muncul di aplikasi (Ubuntu) atau panel (Windows).
 
 <p align="center">
-  <img src="docs/img/app-ubuntu.png" width="303" alt="Aplikasi kcgdesk di Ubuntu: saklar kcgdesk aktif dan Nyalakan otomatis, alamat, QR, dan password">
+  <img src="docs/img/app-ubuntu.png" width="290" alt="Aplikasi kcgdesk di Ubuntu: saklar kcgdesk aktif dan Nyalakan otomatis, tombol Matikan untuk layar laptop, tombol Buka jendela untuk kamera HP, alamat, QR, password, dan clipboard">
   <img src="docs/img/app-windows.png" width="391" alt="Panel pengaturan kcgdesk di Windows: saklar, alamat untuk HP, QR, dan password">
 </p>
 <p align="center"><em>Kiri: aplikasi kcgdesk di Ubuntu. Kanan: panel pengaturan di Windows. Alamat dan QR di gambar hanya contoh.</em></p>
@@ -70,9 +70,9 @@ Setelah kcgdesk menyala, alamat dan QR untuk HP muncul di aplikasi (Ubuntu) atau
 5. Kalau HP sempat terkunci, buka lagi halamannya: kcgdesk langsung menyambung ulang sendiri.
 
 <p align="center">
-  <img src="docs/img/viewer-hp.png" width="760" alt="Tiga layar HP: halaman masukkan password, layar laptop tampil di HP, dan Menu berisi suara, mic, dan kualitas gambar">
+  <img src="docs/img/viewer-hp.png" width="760" alt="Tiga layar HP: halaman masukkan password, layar laptop tampil di HP dengan baterai laptop di bar atas, dan Menu berisi pilihan kualitas gambar">
 </p>
-<p align="center"><em>Masuk dengan password → layar laptop di HP → Menu (suara, mic, kualitas gambar).</em></p>
+<p align="center"><em>Masuk dengan password → layar laptop di HP → Menu.</em></p>
 
 Simpan alamatnya sebagai bookmark supaya lain kali tinggal dibuka. Viewer yang sama juga bisa dibuka dari browser laptop atau PC lain yang tersambung ke Tailscale (Chrome atau Edge). Di sana, menunya ada di bar atas.
 
@@ -88,6 +88,13 @@ Simpan alamatnya sebagai bookmark supaya lain kali tinggal dibuka. Viewer yang s
 
 Penjelasan lengkapnya ada di [Suara dan mic](#suara-dan-mic).
 
+### 6. Kamera HP di Zoom (opsional, Ubuntu)
+
+1. **Di HP**: **Menu → Kamera HP**, lalu izinkan kamera. Sama seperti mic, ini butuh HTTPS.
+2. **Di laptop**: buka Zoom, lalu pilih **Kamera HP (kcgdesk)** di **Settings → Video**.
+
+Kalau kcgdesk dijalankan dari source, klik dulu **Siapkan…** di baris **Kamera HP** di aplikasi kcgdesk (sekali saja). Pilihan kualitas dan pemakaian kuotanya ada di [Kamera HP](#kamera-hp).
+
 ## Cara kerja
 
 ```
@@ -100,8 +107,11 @@ Ubuntu (agent "kcgdesk", jalan di sesi user yang sudah login)
      PipeWire (speaker) ─► gst-launch: opusenc ─► rtpopuspay ─► pipe ─► Go/Pion ─► WebRTC   │
   mic HP (saat Mic nyala):                                                                  │
      "Mic HP (kcgdesk)" ◄─ module-rtp-source ◄─ UDP 127.0.0.1 ◄─ Go/Pion ◄─ WebRTC          │
+  kamera HP (saat dipakai aplikasi):                                                        │
+     "Kamera HP (kcgdesk)" ◄─ v4l2loopback ◄─ gst-launch: decode ─► perbesar + pertajam     │
+        (GPU) ◄─ UDP 127.0.0.1 ◄─ Go/Pion ◄─ WebRTC (AV1/VP9)                               │
                                                                                             │
-Browser: http(s)://<ip>:8090/  ── video H.264, suara, mic, mouse, scroll, keyboard ─────────┘
+Browser: http(s)://<ip>:8090/  ── video H.264, suara, mic, kamera, mouse, keyboard ─────────┘
 
 Windows (aplikasi tray "kcgdesk.exe", jalan sebagai pengguna yang login)
   ffmpeg.exe: ddagrab (DXGI) ─► encoder GPU/CPU ─► RTP ─► UDP 127.0.0.1 ─► Go/Pion ─► WebRTC
@@ -119,6 +129,7 @@ Isi paket:
 | `/usr/bin/kcgdesk` | Agent |
 | `/usr/bin/kcgdesk-control` | Aplikasi pengaturan (menu **kcgdesk**) |
 | `/usr/lib/systemd/user/kcgdesk.service` | Layanan per pengguna; port hanya dibuka di alamat Tailscale (`-addr tailscale:8090`) |
+| `/usr/lib/modprobe.d/kcgdesk.conf`, `/usr/lib/modules-load.d/kcgdesk.conf` | Mengaktifkan kamera virtual untuk [Kamera HP](#kamera-hp) (modul `v4l2loopback` bawaan Ubuntu) |
 
 Layanannya tidak menyala sendiri setelah paket dipasang. Setiap akun di laptop mengatur password dan menyalakannya sendiri dari aplikasi. Encoder dipilih otomatis: VA-API (GPU) kalau GPU-nya bisa meng-encode H.264, selain itu openh264 (CPU).
 
@@ -165,6 +176,7 @@ gh release create v0.2.0 dist/kcgdesk_0.2.0_amd64.deb dist/kcgdesk-setup-0.2.0.e
 - Ubuntu dengan GNOME di Wayland (sudah dites di Ubuntu 26.04 / GNOME 50)
 - GStreamer: `gstreamer1.0-pipewire`, `gstreamer1.0-plugins-bad` (vah264enc/openh264enc), `gstreamer1.0-plugins-good` (paket .deb memasangnya sendiri)
 - Suara dan mic: plugin Opus/RTP GStreamer (`gstreamer1.0-plugins-base`/`-good`) dan PipeWire 1.x (`pipewire-bin`, `libpipewire-0.3-modules`), semuanya bawaan Ubuntu. Dengan PipeWire lama, mic memakai jalur GStreamer cadangan.
+- Kamera HP: modul kernel `v4l2loopback` (sudah ikut di kernel Ubuntu dan ditandatangani Canonical, jadi jalan dengan Secure Boot), `gstreamer1.0-gl` untuk penajam gambar di kartu grafis, serta `gstreamer1.0-gtk4` dan `gir1.2-gstreamer-1.0` untuk jendela **Kamera HP**
 - Go 1.26+ untuk build
 - Browser yang bisa H.264 di WebRTC: Chrome, Chromium, atau Edge. Firefox butuh plugin OpenH264.
 
@@ -210,12 +222,16 @@ Pola kontrolnya diadaptasi dari klien remote desktop seperti RustDesk dan AnyDes
 
 | Menu | Isi |
 |---|---|
-| **Kualitas** | Hemat data (720p, 15 fps, ±1,5 Mbps), Seimbang (1080p, 30 fps, ±4 Mbps), Tajam (asli, 60 fps, ±10 Mbps). Diterapkan langsung tanpa memutus sesi, dan diingat per perangkat. |
+| **Kualitas** | **Otomatis** (bawaan) mengikuti sinyal, lihat [Kualitas otomatis](#kualitas-otomatis). Atau pilih sendiri: Hemat data (720p, 15 fps, ±1,5 Mbps), Seimbang (1080p, 30 fps, ±4 Mbps), Tajam (asli, 60 fps, ±10 Mbps). Diterapkan langsung tanpa memutus sesi, dan diingat per perangkat. |
 | **Pintasan** | Kombinasi yang biasanya "dimakan" browser/OS lokal: Activities (Super), Alt+Tab, Alt+F4, Ctrl+Alt+T, salin/tempel/potong, urungkan, pilih semua, simpan, cari, tab baru/tutup, screenshot, Esc. |
 | **Kirim teks** | Teks dari HP ke laptop: **Tempel** (lewat clipboard laptop, lalu Ctrl+V) atau **Ketik** (huruf demi huruf). Di atasnya ada teks terakhir yang disalin di laptop. Lihat [Clipboard](#clipboard). |
 | **Pemakaian data** (HP) | Data terpakai sesi ini dan hari ini, plus perkiraan per jam. Di desktop, angka sesi ini ada di baris statistik. Lihat [Pemakaian data](#pemakaian-data). |
 | **Tampilan** (desktop) | Pas layar, atau Ukuran asli 1:1 (lebih tajam; tampilan bergeser mengikuti mouse). |
 | **Layar penuh** | Bar disembunyikan, jadi layar remote memenuhi layar. Di HP juga lewat ikon empat sudut di bar atas. Lihat [Layar penuh](#layar-penuh). |
+| **Matikan layar laptop** | Layar laptop dibuat gelap seperti sleep, tapi tetap bisa dilihat dan dikendalikan dari HP. Di desktop ada di **Tampilan**. Lihat [Matikan layar laptop](#matikan-layar-laptop). |
+| **Kunci laptop** | Mengunci laptop dari HP, dan membukanya lagi dengan password kcgdesk. Di desktop ada di **Tampilan**. Lihat [Kunci laptop](#kunci-laptop). |
+| **Kamera HP** (HP) | Kamera HP jadi kamera laptop, untuk Zoom, Meet, atau Discord. Lihat [Kamera HP](#kamera-hp). |
+| **Baterai** (bar atas) | Baterai laptop, dengan peringatan kalau charger lepas atau baterai menipis. Lihat [Baterai laptop](#baterai-laptop). |
 
 **HP / tablet:** ada tiga mode. Ketuk tombol paling kiri di bar bawah untuk memilih.
 
@@ -263,6 +279,17 @@ Satu gestur menjalankan satu aksi, dan di HP muncul keterangan aksinya. Scroll m
 | `-reset` | | Lupakan izin tersimpan dan tampilkan dialog GNOME lagi |
 | `-set-password` | | Atur password akses (disimpan sebagai hash), lalu keluar |
 
+### Kualitas otomatis
+
+Dengan **Otomatis**, kcgdesk mengukur jaringan ke HP dan memilih kualitasnya sendiri, dari 540p 10 fps di sinyal yang sangat lemah sampai resolusi asli 60 fps di Wi-Fi yang bagus. Keadaan sekarang tertulis di pilihan **Otomatis**, misalnya *Sekarang 900p · 24 fps*.
+
+- **Turun** dalam ±1–2 detik begitu gambarnya mulai tertinggal, langsung ke kualitas yang muat. **Naik lagi** bertahap setelah jaringannya lancar beberapa detik.
+- **Di [mode hemat](#pemakaian-data)** paling tinggi Seimbang, supaya kuota awet. Kalau perlu, Tajam tetap bisa dipilih sendiri.
+- **Gambarnya dipakai bersama.** Kalau beberapa perangkat tersambung, yang jaringannya paling lemah menentukan. Kualitas yang dipilih di satu perangkat berlaku untuk semuanya.
+- Kualitas yang pernah kamu pilih sendiri tetap dipakai sampai **Otomatis** dipilih.
+
+Cara kerjanya: browser melaporkan kapan setiap paket tiba. Kalau jarak antara dikirim dan tiba memanjang, paketnya sedang mengantre di jaringan. Sesekali kcgdesk juga mengirim satu gambar utuh; lamanya gambar itu tiba menunjukkan kemampuan jaringannya. Selama layar laptop diam, gambar utuh hanya dikirim sekitar semenit sekali, jadi sinyal yang membaik bisa baru terasa setelah itu.
+
 ### Layar penuh
 
 Layar penuh menyembunyikan bar atas dan bawah kcgdesk, jadi layar laptop memenuhi layar HP. Di HP Android, bar alamat browser serta bar status dan navigasi HP ikut hilang.
@@ -277,18 +304,66 @@ Layar penuh menyembunyikan bar atas dan bawah kcgdesk, jadi layar laptop memenuh
 - **Keluar**: munculkan bar lalu ketuk ikon layar penuh lagi (atau **Menu → Keluar layar penuh**), atau pakai tombol/gestur Kembali di HP. Di laptop/PC, tekan Esc. Kalau kcgdesk dibuka lewat HTTPS, Esc ikut dikirim ke laptop, jadi tahan Esc untuk keluar.
 - Browser di iPhone belum mendukung layar penuh untuk halaman web, jadi di iPhone yang disembunyikan hanya bar kcgdesk.
 
+### Matikan layar laptop
+
+Layar laptop dibuat gelap seperti sleep, tapi laptopnya tetap menyala, jadi tetap bisa dilihat dan dikendalikan dari HP. Baru ada di Ubuntu.
+
+- **Matikan**: di HP, **Menu → Matikan layar laptop**. Di browser laptop/PC lain, **Tampilan → Matikan layar laptop**. Di laptopnya sendiri, buka aplikasi kcgdesk lalu klik **Matikan** di baris **Layar laptop**.
+- **Nyalakan lagi**: sentuh keyboard, mouse, atau touchpad laptop, atau pakai tombol yang sama. Layar juga menyala sendiri kalau laptop dikunci, baru bangun dari sleep, atau kcgdesk berhenti.
+- **Kunci kalau disentuh** (menyala sejak awal): kalau ada yang menyentuh laptop selama layarnya mati, laptop dikunci dulu, baru layarnya menyala. Jadi yang terlihat hanya layar kunci, bukan desktopmu. HP lalu menampilkan jam berapa laptopnya disentuh, dan kamu bisa membuka kuncinya dari HP; layar laptopnya kembali gelap. Kalau saklarnya dimatikan di **Menu**, siapa pun yang menyentuh laptop langsung melihat desktop.
+- **Tetap mati walau HP keluar**, jadi kamu bisa menyambung lagi kapan saja.
+- **Laptop tidak akan tidur atau hibernate sendiri** selama layarnya mati, dan perintah Suspend dari menu ditolak (kecuali di laptop yang mengandalkan hibernate saat baterai hampir habis). Dua hal tetap menghentikannya: **menutup layar laptop** membuatnya tidur (supaya tidak kepanasan di dalam tas), dan **baterai yang hampir habis** membuatnya mati. Jadi biarkan laptop terbuka dan tercolok ke charger.
+- **Monitor eksternal** ikut hitam, tapi lampunya tetap menyala.
+
+Kenapa bukan sleep sungguhan? Saat sleep atau hibernate, prosesor, kartu grafis, dan jaringan ikut berhenti, jadi tidak ada yang bisa mengirim gambar. kcgdesk mengambil gambar yang sudah jadi dari GNOME sebelum sampai ke panel, lalu mengompres dan mengirimnya ke HP. Karena itu panelnya boleh gelap (warnanya hitam, lampunya 0) tanpa mengubah gambar di HP.
+
+### Kunci laptop
+
+Laptop bisa dikunci dari HP, dan kuncinya bisa dibuka lagi dari HP. Baru ada di Ubuntu.
+
+<p align="center">
+  <img src="docs/img/viewer-hp-kunci.png" width="520" alt="Dua layar HP: Menu bagian Layar laptop dengan tombol Matikan layar laptop, Kunci kalau disentuh, dan Kunci laptop; lalu kartu Laptop terkunci dengan kolom password dan tombol Buka kunci">
+</p>
+
+- **Kunci**: di HP, **Menu → Kunci laptop**. Di browser laptop/PC lain, **Tampilan → Kunci laptop**.
+- **Buka**: selama terkunci, HP menampilkan **Laptop terkunci**. Masukkan password kcgdesk (bukan password Ubuntu), lalu ketuk **Buka kunci**. Password diminta lagi walau sudah diingat di HP itu, kecuali baru saja kamu ketik untuk masuk.
+- Ini berlaku juga kalau laptopnya dikunci dengan cara lain, misalnya Super+L atau setelah bangun dari sleep. Kalau dibuka di laptopnya, HP tersambung lagi sendiri.
+- **Tidak ada gambar selama terkunci**: GNOME menutup berbagi layar saat layar dikunci, dan mengosongkan clipboard laptop.
+- **Laptop yang tidur tidak bisa dijangkau.** Kalau dikunci dari HP tanpa charger, laptop tidur sendiri setelah beberapa menit menurut pengaturan daya Ubuntu, dan HP tidak bisa membangunkannya. Kalau terkunci karena disentuh selagi layarnya mati, laptop tetap terjaga.
+- Setelah laptop dinyalakan ulang, layar **login** tidak bisa dibuka dari HP: kcgdesk baru jalan setelah kamu login.
+- Butuh mode password. Di mode token, kunci hanya bisa dibuka di laptopnya. Untuk melarang membuka kunci dari HP, lihat [Keamanan](#keamanan).
+
+### Baterai laptop
+
+Persentase baterai laptop tampil di bar atas; ketuk untuk melihat sisa waktunya. HP memberi tahu kalau charger lepas atau terpasang, dan memperingatkan saat baterai tinggal 20%, 10%, dan 5%. Ini berguna terutama saat laptop ditinggal dengan layar mati, karena laptop mati sendiri kalau baterainya habis.
+
+Peringatannya hanya muncul selama halaman kcgdesk terbuka. Di PC tanpa baterai, ikonnya tidak ada.
+
 ### Clipboard
 
 Teks yang disalin bisa dibawa antara HP dan laptop, dua arah (hanya teks, maksimal 60 KB).
 
 - **Laptop → HP**: begitu ada teks disalin di laptop, muncul bar kecil di atas layar, misalnya *Laptop menyalin: “https://…”*. Ketuk **Salin ke HP**, lalu tempel di aplikasi mana pun di HP. Teks terakhir dari laptop juga ada di **Menu → Clipboard**. Bar ini bisa dimatikan lewat **Kabari saat laptop menyalin**.
+- **Salin otomatis ke HP** (Menu → Clipboard; di PC ada di **Kirim teks**): teks yang disalin di laptop langsung masuk ke clipboard HP, tanpa mengetuk bar. Mati sampai kamu nyalakan, dan diingat per perangkat. Lihat [Salin otomatis](#salin-otomatis).
 - **HP → laptop**: buka **Kirim teks** (Menu → Clipboard, atau di desktop dari bar atas), tempel teksnya di kotak teks, lalu:
   - **Tempel ke laptop**: teks masuk ke clipboard laptop lalu ditekan Ctrl+V. Cepat, cocok untuk teks panjang, emoji, dan huruf non-Latin.
   - **Ketik**: diketik huruf demi huruf, untuk terminal (yang menempel dengan Ctrl+Shift+V) atau kolom yang menolak tempel.
-- Teks dari pengelola password (misalnya KeePassXC) tetap bisa disalin, tapi isinya tidak ditampilkan di bar.
+- Teks dari pengelola password (misalnya KeePassXC) tetap bisa disalin lewat bar, tapi isinya tidak ditampilkan dan tidak pernah disalin otomatis.
 - Clipboard hanya dipakai selama ada HP tersambung, lewat koneksi yang sama dengan video (terenkripsi), dan isinya tidak pernah ditulis ke log.
 
 **Izin sekali di Ubuntu.** GNOME menyimpan pilihan clipboard bersama izin berbagi layar. Izin yang dibuat sebelum fitur ini ada belum mencakup clipboard, jadi aplikasi kcgdesk menampilkan **Clipboard HP ↔ laptop: Belum diizinkan**. Di depan laptop, klik **Izinkan…** di baris itu: kcgdesk dinyalakan ulang dan dialog GNOME muncul. Pastikan **Allow Remote Interaction** dan **Allow Clipboard Access** menyala, lalu klik **Share**. Di Windows tidak perlu izin apa pun.
+
+#### Salin otomatis
+
+Browser membatasi kapan sebuah halaman boleh mengisi clipboard, jadi hasilnya tergantung cara kcgdesk dibuka:
+
+| kcgdesk dibuka lewat | Yang terjadi saat laptop menyalin |
+|---|---|
+| Alamat biasa (`http://`) | Langsung tersalin kalau layar HP baru disentuh (5 detik terakhir di Chrome), misalnya saat kamu mengendalikan laptop dari HP. Kalau tidak, tersalin begitu layar disentuh lagi. |
+| HTTPS, izin clipboard diberikan (Chrome) | Selalu langsung tersalin, termasuk saat kamu menyalin di keyboard laptop dan HP tidak disentuh. |
+
+- **Supaya tanpa sentuhan**: nyalakan **Salin otomatis ke HP**, ketuk **Salin tanpa sentuhan…**, lalu **Buka lewat HTTPS** (peringatan sertifikatnya wajar, lihat [Suara dan mic](#suara-dan-mic)). Di halaman HTTPS itu, nyalakan lagi **Salin otomatis ke HP** dan pilih **Izinkan** saat browser bertanya soal clipboard. Versi Windows belum melayani HTTPS.
+- kcgdesk harus sedang terbuka di layar HP. Teks yang disalin saat HP terkunci atau kamu di aplikasi lain ditawarkan lewat bar begitu kcgdesk dibuka lagi, supaya tidak menimpa teks yang baru kamu salin di HP.
 
 ### Pemakaian data
 
@@ -298,9 +373,16 @@ Teks yang disalin bisa dibawa antara HP dan laptop, dua arah (hanya teks, maksim
 - **Hari ini**: disimpan di browser HP, mulai dari nol setiap ganti hari.
 - **Sekarang**: kecepatan saat ini dan perkiraan per jam dengan kualitas gambar yang sedang dipakai.
 
-Angkanya dihitung dari koneksi kcgdesk (video, suara, mic, dan input). Hitungan operator bisa sedikit lebih besar karena tambahan dari Tailscale tidak terhitung.
+Angkanya dihitung dari koneksi kcgdesk (video, suara, mic, kamera, dan input), ditambah pembungkus setiap paket dari Tailscale, jadi mendekati hitungan operator.
 
-Layar yang diam memakai ±0,2–0,4 GB per jam (diukur dengan layar penuh teks di GPU AMD). Kalau layarnya terus bergerak, misalnya memutar video, pemakaiannya mendekati batas kualitasnya: **Hemat data** ±0,7 GB, **Seimbang** ±1,8 GB, dan **Tajam** ±4,5 GB per jam.
+**Mode hemat** menyala sendiri kalau HP tidak satu Wi-Fi dengan laptop, atau kalau browser memberi tahu bahwa HP memakai data seluler. Laptop yang memeriksanya, dari jalur yang sedang dipakai Tailscale, jadi tidak bergantung pada browser. Di mode ini kualitas otomatis paling tinggi Seimbang, **Suara** dan **Mic** dikecilkan, dan [kamera HP](#kamera-hp) mulai dari **Irit**. Menu menyebutkan kalau mode ini sedang nyala.
+
+| Layar laptop | Per jam |
+|---|---|
+| Diam, misalnya sedang dibaca | **Hemat data** ±25 MB, **Seimbang** ±55 MB |
+| Terus bergerak, misalnya memutar video | **Hemat data** ±0,7 GB, **Seimbang** ±1,8 GB, **Tajam** ±4,5 GB |
+
+Layar diam seirit itu karena gambar penuhnya tidak dikirim ulang selama tidak ada yang berubah (diukur dengan layar penuh teks di GPU AMD). Versi Windows belum bisa begitu: layar diamnya memakai ±0,2–0,4 GB per jam. **Suara** menambah ±20 MB per jam di mode hemat. Selama HP jadi kamera, layar laptop tidak dikirim, kecuali kamu membukanya lewat **Lihat layar laptop**.
 
 ### Suara dan mic
 
@@ -308,8 +390,8 @@ Dua tombol ikon di bar atas viewer, di dekat **Keluar** (juga ada di **Menu → 
 
 | Tombol | Fungsi |
 |---|---|
-| **Suara** (ikon speaker) | Suara yang sedang diputar laptop ikut terdengar di HP (Opus 96 kbps stereo); speaker laptop tetap bunyi. Pilihan ini diingat per perangkat. Penangkap suara di laptop hanya jalan selama ada HP yang menyalakan Suara. |
-| **Mic** (ikon mic) | Mic HP jadi mic di laptop bernama **Mic HP (kcgdesk)**. Pilih mic itu di aplikasinya (Meet, Zoom, Discord, perekam suara) atau di Settings → Sound → Input. Mic selalu mati setiap halaman viewer dibuka. Hanya satu HP yang didengar: HP yang terakhir menyalakan Mic mengambil alih. |
+| **Suara** (ikon speaker) | Suara yang sedang diputar laptop ikut terdengar di HP (Opus 96 kbps stereo; di [mode hemat](#pemakaian-data) mono 32 kbps); speaker laptop tetap bunyi. Pilihan ini diingat per perangkat. Penangkap suara di laptop hanya jalan selama ada HP yang menyalakan Suara. |
+| **Mic** (ikon mic) | Mic HP jadi mic di laptop bernama **Mic HP (kcgdesk)**. Pilih mic itu di aplikasinya (Meet, Zoom, Discord, perekam suara) atau di Settings → Sound → Input. Mic selalu mati setiap halaman viewer dibuka. Hanya satu HP yang didengar: HP yang terakhir menyalakan Mic mengambil alih. Di mode hemat, HP hampir tidak mengirim apa-apa selama kamu diam. |
 
 - **Mic butuh HTTPS** (aturan browser). kcgdesk melayani HTTP dan HTTPS di port yang sama, jadi cukup ganti awalan alamatnya: `https://<ip-tailscale>:8090/`. Kalau Mic diketuk di halaman HTTP, viewer menjelaskan ini dan menyediakan tombol **Buka lewat HTTPS**.
 - Sertifikat HTTPS-nya dibuat sendiri oleh kcgdesk (`~/.config/kcgdesk/tls-cert.pem`), jadi browser memperingatkan bahwa sertifikatnya tidak dikenal: pilih **Lanjutan → Lanjutkan ke situs**. Bagi browser, alamat HTTPS itu situs lain, jadi password perlu dimasukkan sekali lagi di sana.
@@ -319,6 +401,53 @@ Dua tombol ikon di bar atas viewer, di dekat **Keluar** (juga ada di **Menu → 
 - Kalau browser menahan suara (aturan autoplay), muncul pesan **Ketuk layar untuk menyalakan suara**.
 - Versi Windows belum mendukung suara dan mic; tombolnya tidak muncul.
 
+### Kamera HP
+
+HP bisa jadi kamera laptop. Di Zoom, Google Meet, Discord, atau OBS, kameranya muncul dengan nama **Kamera HP (kcgdesk)**. Ini dibuat untuk laptop yang ditinggal di tempat ber-Wi-Fi sementara HP memakai kuota: HP mengirim gambar kecil, lalu laptop memperbesar dan mempertajamnya di kartu grafis menjadi 1080p sebelum diberikan ke Zoom.
+
+<p align="center">
+  <img src="docs/img/viewer-hp-kamera.png" width="760" alt="Dua layar HP: mode kamera dengan pratinjau, keterangan Dipakai Zoom, dan tombol Balik kamera, Jeda, Kualitas, Lihat layar laptop, dan Matikan; lalu pilihan Kualitas kamera Irit, Kertas, Jernih, dan Penuh">
+</p>
+<p align="center"><em>Kiri: mode kamera dengan HP mendatar. Kanan: pilihan kualitas. Orang di gambar hanya ilustrasi.</em></p>
+
+**Memakainya**
+
+1. Sekali saja, kalau kcgdesk dijalankan dari source: di aplikasi kcgdesk di laptop, klik **Siapkan…** di baris **Kamera HP**, lalu masukkan password laptop. Paket .deb sudah menyiapkannya.
+2. Di HP: **Menu → Kamera HP**. Di halaman HTTP, kcgdesk menawarkan **Buka lewat HTTPS** dulu (alasannya sama dengan [mic](#suara-dan-mic)).
+3. Di laptop: pilih **Kamera HP (kcgdesk)** di pengaturan video aplikasinya. Kameranya baru muncul di daftar setelah dinyalakan dari HP, jadi kalau Zoom sudah terbuka duluan dan kameranya belum ada, tutup lalu buka lagi Zoom.
+
+Pegang HP mendatar supaya gambarnya memenuhi layar; kalau tegak, sisi kiri dan kanannya hitam. Tombol di HP: **Balik kamera** (depan/belakang), **Senter** (kalau kameranya punya), **Jeda**, **Kualitas**, **Lihat layar laptop** (kameranya tetap jalan), dan **Matikan**.
+
+**Untuk Share Screen**: di aplikasi kcgdesk di laptop, klik **Buka jendela**, lalu bagikan jendela **Kamera HP** di Zoom. Isinya hanya gambar kamera; judulnya hilang sendiri kalau mouse diam. Jendela ini bisa dibuka bersamaan dengan Zoom yang memakai kameranya.
+
+**Kuota yang dipakai HP**
+
+| Kualitas | Untuk | Yang dikirim HP | Paling banyak per jam |
+|---|---|---|---|
+| **Irit** (bawaan di [mode hemat](#pemakaian-data)) | Wajah saat rapat | 360p, 15 gambar per detik | ±40 MB |
+| **Kertas** | Tulisan atau barang | 1080p, 3 gambar per detik | ±50 MB |
+| **Jernih** | Wajah, lebih jelas | 480p, 20 gambar per detik | ±80 MB |
+| **Penuh** (bawaan di Wi-Fi yang sama) | Kalau kuota bukan masalah | 720p, 30 gambar per detik | ±320 MB |
+
+Angkanya sudah termasuk tambahan dari Tailscale, dan berlaku kalau browser HP bisa mengirim format **AV1**, seperti Chrome Android versi 64-bit. Kalau tidak, kcgdesk memakai VP9 dengan ketajaman yang sama, tapi kuotanya ±65, ±85, ±160, dan ±600 MB per jam. Pilihan **Kualitas** di HP menampilkan angka yang berlaku.
+
+Satu jam Zoom dengan **Irit**, **Suara**, dan **Mic** memakai ±80 MB. Sebagai perbandingan, aplikasi Zoom langsung di HP memakai ±540 MB per jam untuk berdua dan ±720 MB untuk grup, dihitung dari [kebutuhan bandwidth resmi Zoom](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060748) untuk video biasa.
+
+- **HP hanya mengirim selama kameranya dipakai.** Kalau video di Zoom dimatikan, HP berhenti mengirim sendiri dan menampilkan *Siap, belum dipakai*. Jendela **Kamera HP** yang terbuka juga dihitung memakai.
+- **Jeda** menahan gambar terakhir di Zoom dan hampir tidak memakai kuota.
+- **Sinyal lemah**: kirimannya dikecilkan sendiri, lalu dikembalikan setelah lancar.
+- **HP terputus sebentar**: Zoom menampilkan gambar tunggu, dan gambarnya lanjut sendiri begitu HP tersambung lagi.
+- **Catatannya ada di log laptop**: setiap kamera selesai dipakai, `journalctl --user -u kcgdesk` menyebut lamanya, MB yang dikirim HP, dan paket yang hilang.
+- **Laptop tidak bisa memunculkan detail yang tidak dikirim HP.** Wajah terlihat tegas dengan **Irit**, tapi untuk tulisan pakai **Kertas**. Zoom juga mengecilkan gambar sebelum mengirimnya ke peserta lain.
+
+**Batasannya**
+
+- Halaman kcgdesk di HP harus tetap terbuka. Layar HP dijaga menyala, tapi kalau kamu pindah aplikasi, browser menghentikan kameranya sampai halamannya dibuka lagi.
+- HP jadi hangat dan baterainya cepat turun; colokkan charger untuk rapat panjang.
+- Kameranya hanya bisa dipakai satu aplikasi dalam satu waktu, misalnya Zoom atau Discord, tidak keduanya.
+- Yang bisa dikirim hanya kamera, bukan layar HP: browser Android belum mengizinkannya.
+- Baru ada di Ubuntu. Untuk membatalkan penyiapannya: `sudo sh linux/siapkan-kamera.sh lepas`.
+
 ## Aplikasi kcgdesk di laptop
 
 Panel kontrol kecil (GTK4 + libadwaita, Python bawaan sistem) untuk mengatur kcgdesk tanpa terminal (gambarnya ada di [Cara setup](#3-atur-password-dan-nyalakan)):
@@ -327,6 +456,8 @@ Panel kontrol kecil (GTK4 + libadwaita, Python bawaan sistem) untuk mengatur kcg
 |---|---|
 | **kcgdesk aktif** | Saklar hidup/mati (`systemctl --user start/stop kcgdesk`), plus jumlah perangkat yang sedang terhubung, dan apakah suara laptop sedang dikirim ke HP atau mic HP sedang dipakai |
 | **Nyalakan otomatis** | Menyala sendiri setiap kali login (`systemctl --user enable/disable kcgdesk`) |
+| **Layar laptop** | **Matikan** membuat layar laptop gelap, sementara HP tetap bisa melihat dan mengendalikannya. Begitu disentuh, laptop terkunci dan layarnya menyala (lihat [Matikan layar laptop](#matikan-layar-laptop)) |
+| **Kamera HP** | **Siapkan…** mengaktifkan kamera virtualnya (sekali, dengan password laptop). Setelah itu **Buka jendela** menampilkan kamera HP di jendela sendiri untuk Share Screen, dan keterangannya menyebut aplikasi yang sedang memakainya (lihat [Kamera HP](#kamera-hp)) |
 | **Akses dari HP** | Alamat (dengan tombol salin) dan QR untuk di-scan HP |
 | **Password** | Atur atau ganti password; kcgdesk langsung dinyalakan ulang supaya password baru berlaku |
 | **Clipboard HP ↔ laptop** | Status clipboard. Kalau **Belum diizinkan**, tombol **Izinkan…** meminta izin GNOME yang baru (lihat [Clipboard](#clipboard)) |
@@ -385,7 +516,7 @@ kcgdesk tidak membagikan layar terus-menerus. Indikator "berbagi layar" di top b
 Perilaku saat GNOME menutup sesi yang sedang berjalan:
 
 - **Stop ditekan di indikator top bar**: kcgdesk berhenti dan **tidak** menyala lagi sendiri, karena orang di depan layar berhak menghentikan remote. Tombol Stop GNOME menghentikan **semua** berbagi layar sekaligus, termasuk milik Discord atau Meet, jadi kcgdesk bisa ikut berhenti tanpa disengaja. Karena itu laptop menampilkan notifikasi **kcgdesk dimatikan** dengan tombol **Nyalakan lagi**, dan HP menampilkan sebabnya lalu tersambung sendiri setelah kcgdesk menyala. Bisa juga dinyalakan dari aplikasi kcgdesk atau `systemctl --user start kcgdesk`. Perubahan susunan monitor (mis. mencolok monitor eksternal) juga bisa menutup sesi dengan cara yang sama.
-- **Layar terkunci**: GNOME menutup semua sesi remote, dan viewer terputus. kcgdesk tetap jalan. Selama layar terkunci, viewer menampilkan "layar laptop sedang terkunci" dan mencoba lagi sendiri sampai layar dibuka.
+- **Layar terkunci**: GNOME menutup semua sesi remote, dan viewer terputus. kcgdesk tetap jalan. Selama terkunci, viewer menampilkan **Laptop terkunci** dan menawarkan membukanya dengan password (lihat [Kunci laptop](#kunci-laptop)), dan tersambung sendiri kalau kuncinya dibuka di laptop.
 - **Izin tidak berlaku lagi** (jarang): sambungan dari HP ditolak dengan pesan untuk menyetujui ulang izin di laptop. Matikan lalu nyalakan kcgdesk di laptop, dan dialog izin akan muncul.
 
 ## Versi Windows
@@ -436,7 +567,7 @@ kcgdesk berjalan sebagai program biasa milik pengguna yang login, bukan layanan 
 - Layar kunci, layar login, dan jendela izin admin (UAC) tidak bisa ditangkap atau diklik dari HP.
 - Jendela program yang jalan sebagai administrator (mis. Task Manager) terlihat, tapi tidak bisa diklik atau diketik.
 - Hanya layar utama yang dibagikan.
-- Belum ada suara dan mic HP.
+- Belum ada suara, mic HP, kamera HP, tombol untuk mematikan layar PC, dan kunci dari HP.
 - Exe dan installer belum bertanda tangan digital, jadi SmartScreen/antivirus bisa memberi peringatan.
 
 ## Akses dari luar rumah: Tailscale (cara yang dipakai)
@@ -538,23 +669,24 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dis
 
 - Siapa pun yang punya token atau password bisa mengendalikan layar sepenuhnya. Mode password lebih aman karena QR dan bookmark tidak memuat rahasia.
 - Token dikirim di fragmen URL (`#`) dan header `Authorization`, jadi tidak tercatat di log server. Password tidak pernah ditulis ke URL.
-- Video, suara, mic, dan input WebRTC terenkripsi (DTLS/SRTP). Di LAN, halaman dan signaling memakai **HTTP biasa**, atau HTTPS dengan sertifikat buatan kcgdesk (wajib untuk mic HP). Dari internet, selalu lewat **Tailscale** (seluruh lalu lintas terenkripsi WireGuard) atau **kcgdesk-relay dengan HTTPS**. Jangan membuka port 8090 laptop ke publik.
+- Video, suara, mic, kamera, dan input WebRTC terenkripsi (DTLS/SRTP). Di LAN, halaman dan signaling memakai **HTTP biasa**, atau HTTPS dengan sertifikat buatan kcgdesk (wajib untuk mic dan kamera HP). Dari internet, selalu lewat **Tailscale** (seluruh lalu lintas terenkripsi WireGuard) atau **kcgdesk-relay dengan HTTPS**. Jangan membuka port 8090 laptop ke publik.
 - Lewat Tailscale, semua perangkat di tailnet-mu bisa menjangkau port 8090; token tetap wajib. Kalau tailnet dipakai bersama orang lain, batasi lewat ACL Tailscale.
 - Peringatan sertifikat HTTPS berarti sertifikatnya tidak diterbitkan lembaga sertifikat, bukan berarti enkripsinya lemah, dan peringatan itu muncul lagi sesekali (lihat [Suara dan mic](#suara-dan-mic)). Lewat Tailscale, aman dilanjutkan selama Tailscale di HP sedang tersambung dan alamatnya alamat Tailscale laptop (diawali `100.`, sama dengan di QR): Tailscale yang menjamin alamat itu memang laptopmu.
 - Tanpa Tailscale (di LAN), peringatan yang sama juga muncul kalau ada perangkat lain yang menyamar jadi laptopmu, jadi lanjutkan hanya di jaringan yang kamu percaya.
-- Suara laptop hanya dikirim ke HP yang menyalakan Suara, dan mic HP hanya terbuka selama tombol Mic nyala. Aplikasi kcgdesk di laptop menampilkan keduanya saat sedang dipakai.
+- **Password kcgdesk juga bisa membuka kunci laptop** (di Ubuntu, mode password). Jadi pakai password yang kuat, dan jangan sama dengan yang dipakai di tempat lain. Kalau tidak mau, tambahkan baris `DESK_UNLOCK=0` di `~/.config/kcgdesk/env`, lalu matikan dan nyalakan lagi kcgdesk: laptop tetap bisa dikunci dari HP, tapi hanya bisa dibuka di laptopnya. Setiap kunci yang dibuka dari HP tercatat di log (`journalctl --user -u kcgdesk`).
+- Mematikan layar laptop dari kcgdesk belum menguncinya; laptop baru terkunci saat disentuh. Kalau **Kunci kalau disentuh** dimatikan, siapa pun yang menyentuhnya langsung masuk ke desktop.
+- Suara laptop hanya dikirim ke HP yang menyalakan Suara, dan mic HP hanya terbuka selama tombol Mic nyala. Kamera HP hanya menyala setelah dinyalakan di HP-nya, dan selalu mati setiap halaman viewer dibuka. Aplikasi kcgdesk di laptop menampilkan ketiganya saat sedang dipakai.
 
 ## Batasan saat ini
 
-- Hanya jalan di sesi yang sudah login **dan tidak terkunci**. Di Ubuntu, layar login GDM dan lock screen tidak terjangkau portal (pembatasan GNOME/Wayland, bukan bug). Batasan versi Windows ada di [bagiannya sendiri](#batasan-versi-windows).
-- Satu monitor (stream pertama), dan belum ada transfer file. Clipboard hanya untuk teks. Suara dan mic HP baru ada di Ubuntu.
+- Hanya jalan di sesi yang sudah login. Di Ubuntu, layar login GDM dan layar kunci tidak bisa ditampilkan di HP (pembatasan GNOME/Wayland, bukan bug); layar kunci masih bisa dibuka dari HP, layar login tidak. Batasan versi Windows ada di [bagiannya sendiri](#batasan-versi-windows).
+- Satu monitor (stream pertama), dan belum ada transfer file. Clipboard hanya untuk teks. Suara, mic HP, dan kamera HP baru ada di Ubuntu.
 - kcgdesk-relay melayani satu komputer. TURN lewat TCP/TLS 443 hanya tersedia dengan TURN Cloudflare.
 - Shortcut browser seperti Ctrl+W tidak bisa ditangkap, kecuali di layar penuh dengan Keyboard Lock (Chrome, di localhost/HTTPS).
 - Input memakai method D-Bus portal `Notify*`. Bisa ditingkatkan ke libei (`ConnectToEIS`) supaya overhead lebih kecil.
 
 ## Ide langkah berikutnya
 
-- Suara dan mic HP di Windows (WASAPI loopback, driver mic virtual)
-- Bitrate adaptif (TWCC/REMB) dan pilihan resolusi
+- Suara, mic HP, dan kamera HP di Windows (WASAPI loopback, driver mic dan kamera virtual)
 - Pilih monitor, multi-monitor
 - Banyak komputer per relay (ID per mesin, seperti ID AnyDesk)

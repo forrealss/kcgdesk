@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -149,5 +150,84 @@ func TestRetryBacksOff(t *testing.T) {
 	defer c.mu.Unlock()
 	if c.noFrame != 0 {
 		t.Errorf("hitungan gagal tidak direset: %d", c.noFrame)
+	}
+}
+
+// keyStream: encoder tiruan yang bisa diminta membuat gambar utuh.
+type keyStream struct {
+	*fakeStream
+	asked chan time.Time
+}
+
+func (k *keyStream) KeyFrame() { k.asked <- time.Now() }
+
+// Browser yang kehilangan paket meminta gambar utuh; encodernya langsung diminta,
+// tapi tidak bertubi-tubi walau browser terus meminta.
+func TestPictureLossAsksForKeyFrame(t *testing.T) {
+	desk := &fakeDesk{}
+	track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000,
+		SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"}, "video", "kcgdesk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc := &keyStream{newFakeStream(rtpPayloadType, 20*time.Millisecond), make(chan time.Time, 64)}
+	capt, _ := NewCapturer(desk, track, &startList{streams: []rtpStream{enc}}, 1000, 30)
+	defer capt.Stop()
+	s := &server{desk: desk, track: track, capt: capt, api: loopbackAPI(), peers: map[string]*webrtc.PeerConnection{},
+		logouts: map[string]bool{}, share: &sharing{p: desk, grace: time.Second}}
+	client, err := loopbackAPI().NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	_, _ = client.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly})
+	first := make(chan uint32, 1)
+	client.OnTrack(func(tr *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		first <- uint32(tr.SSRC())
+		for {
+			if _, _, err := tr.ReadRTP(); err != nil {
+				return
+			}
+		}
+	})
+	offer, _ := client.CreateOffer(nil)
+	gathered := webrtc.GatheringCompletePromise(client)
+	_ = client.SetLocalDescription(offer)
+	<-gathered
+	answer, _, err := s.newViewer(client.LocalDescription().SDP, nil, "uji", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+		t.Fatal(err)
+	}
+	ssrc, start := <-first, time.Now()
+	for len(enc.asked) > 0 { // viewer baru juga meminta
+		<-enc.asked
+	}
+	var at []time.Duration
+	for time.Since(start) < 3500*time.Millisecond {
+		_ = client.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: ssrc}})
+		select {
+		case a := <-enc.asked:
+			at = append(at, a.Sub(start))
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	if len(at) < 2 || len(at) > 3 || at[0] > 1500*time.Millisecond || at[1]-at[0] < keyEvery-50*time.Millisecond {
+		t.Fatalf("gambar utuh diminta pada %v", at)
+	}
+}
+
+func TestH264Key(t *testing.T) {
+	for want, list := range map[bool][][]byte{
+		true:  {{0x65, 1}, {0x67, 1}, {0x7c, 0x85}, {0x7c, 0x05}, {0x78, 0, 2, 0x67, 1, 0, 2, 0x68, 1}, {0x78, 0, 2, 0x09, 1, 0, 2, 0x65, 1}},
+		false: {{0x41, 1}, {0x7c, 0x81}, {0x78, 0, 2, 0x09, 1, 0, 2, 0x41, 1}, {0x78, 0, 200, 0x41}, {0x78}, {}},
+	} {
+		for _, b := range list {
+			if h264Key(b) != want {
+				t.Errorf("% x: gambar utuh = %v", b, !want)
+			}
+		}
 	}
 }

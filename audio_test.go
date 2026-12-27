@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -82,14 +83,16 @@ type fakeAudio struct {
 	mu       sync.Mutex
 	failFast bool
 	streams  []*fakeStream
+	lite     []bool // permintaan setiap StartCapture
 	mics     []*fakeMic
 }
 
 func (f *fakeAudio) Caps() (bool, bool) { return true, true }
 
-func (f *fakeAudio) StartCapture() (rtpStream, error) {
+func (f *fakeAudio) StartCapture(lite bool) (rtpStream, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.lite = append(f.lite, lite)
 	interval := 20 * time.Millisecond
 	if f.failFast {
 		interval = 0
@@ -133,6 +136,7 @@ type fakeMic struct {
 	pkts []*rtp.Packet
 	done chan struct{}
 	once sync.Once
+	why  string // sebab berhenti sendiri
 }
 
 func (m *fakeMic) Write(b []byte) error {
@@ -148,7 +152,20 @@ func (m *fakeMic) Write(b []byte) error {
 
 func (m *fakeMic) Close()                { m.once.Do(func() { close(m.done) }) }
 func (m *fakeMic) Done() <-chan struct{} { return m.done }
-func (m *fakeMic) Err() string           { return "" }
+
+func (m *fakeMic) Err() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.why
+}
+
+// fail: prosesnya berhenti sendiri.
+func (m *fakeMic) fail(why string) {
+	m.mu.Lock()
+	m.why = why
+	m.mu.Unlock()
+	m.Close()
+}
 
 func (m *fakeMic) packets() []*rtp.Packet {
 	m.mu.Lock()
@@ -199,7 +216,7 @@ func TestAVRequest(t *testing.T) {
 		{`{"t":"audio",`, "", false, false},
 	}
 	for _, c := range cases {
-		kind, on, ok := avRequest([]byte(c.in))
+		kind, on, _, ok := avRequest([]byte(c.in))
 		if kind != c.kind || on != c.on || ok != c.isAV {
 			t.Errorf("avRequest(%s) = %q %v %v; mau %q %v %v", c.in, kind, on, ok, c.kind, c.on, c.isAV)
 		}
@@ -289,24 +306,46 @@ func TestAudioCapturerRefcount(t *testing.T) {
 	a := newAudioCapturer(b, opusTrack(t, "audio", "kcgdesk-audio"))
 	defer a.Stop()
 	for _, id := range []string{"x", "y", "x"} {
-		if err := a.Set(id, true); err != nil {
+		if err := a.Set(id, true, false); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if b.starts() != 1 || a.Listeners() != 2 {
 		t.Fatalf("starts=%d listeners=%d, mau 1 dan 2", b.starts(), a.Listeners())
 	}
-	_ = a.Set("x", false)
+	_ = a.Set("x", false, false)
 	if b.stream(0).isKilled() || a.Listeners() != 1 {
 		t.Fatal("penangkap berhenti padahal masih ada pendengar")
 	}
-	_ = a.Set("y", false)
+	_ = a.Set("y", false, false)
 	if !b.stream(0).isKilled() || a.Listeners() != 0 {
 		t.Fatal("penangkap tidak berhenti setelah pendengar terakhir pergi")
 	}
-	_ = a.Set("x", true)
+	_ = a.Set("x", true, false)
 	if b.starts() != 2 {
 		t.Fatalf("starts=%d, mau 2", b.starts())
+	}
+}
+
+// Suaranya dipakai bersama: irit hanya selama semua pendengar memintanya.
+func TestAudioCapturerLite(t *testing.T) {
+	b := &fakeAudio{}
+	a := newAudioCapturer(b, opusTrack(t, "audio", "kcgdesk-audio"))
+	defer a.Stop()
+	_ = a.Set("hp", true, true)
+	_ = a.Set("hp", true, true)   // diminta dua kali: tidak mulai ulang
+	_ = a.Set("pc", true, false)  // PC di Wi-Fi ikut mendengarkan
+	_ = a.Set("hp", true, true)   // tidak mengubah apa pun
+	_ = a.Set("pc", false, false) // PC pergi: kembali irit
+	_ = a.Set("hp", true, false)  // HP pindah ke Wi-Fi
+	_ = a.Set("hp", false, false)
+	if want := []bool{true, false, true, false}; !reflect.DeepEqual(b.lite, want) {
+		t.Fatalf("mulai = %v, seharusnya %v", b.lite, want)
+	}
+	for i := range b.lite {
+		if !b.stream(i).isKilled() {
+			t.Errorf("proses ke-%d masih jalan", i+1)
+		}
 	}
 }
 
@@ -317,7 +356,7 @@ func TestAudioCapturerGivesUp(t *testing.T) {
 	defer a.Stop()
 	failed := make(chan []string, 1)
 	a.onFail = func(ids []string, msg string) { failed <- ids }
-	if err := a.Set("x", true); err != nil {
+	if err := a.Set("x", true, false); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -495,7 +534,7 @@ func TestViewerAudioMicEndToEnd(t *testing.T) {
 	if !strings.Contains(munged, "stereo=1") {
 		t.Fatal("offer tanpa fmtp opus")
 	}
-	answer, _, err := s.newViewer(munged, nil, "127.0.0.1:5000")
+	answer, _, err := s.newViewer(munged, nil, "127.0.0.1:5000", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -562,7 +601,7 @@ func TestViewerAudioMicEndToEnd(t *testing.T) {
 
 // Pesan error proses suara/mic sampai ke pengguna; pesan rutin tidak dicatat.
 func TestLogLinesErrors(t *testing.T) {
-	pw := &logLines{prefix: "mic: ", skip: "igmp"}
+	pw := &logLines{prefix: "mic: ", skip: []string{"igmp", "underrun"}}
 	io.WriteString(pw, "[W][01:29:26.350615] mod.rtp-source | [module-rtp-sourc:  406 rejoin_igmp_group()] failed to re-join IPv4 multicast group: Invalid argument\n")
 	io.WriteString(pw, "[E][01:29:27.000001] mod.rtp-source | [module-rtp-sourc:  410 rejoin_igmp_group()] IGMP gagal\n")
 	if got := pw.firstError(); got != "" {

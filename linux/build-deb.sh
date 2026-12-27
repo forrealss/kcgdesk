@@ -10,6 +10,7 @@
 #   /usr/bin/kcgdesk                      agent (Go, tanpa cgo)
 #   /usr/bin/kcgdesk-control              aplikasi pengaturan (GTK4 + libadwaita)
 #   /usr/lib/systemd/user/kcgdesk.service layanan per pengguna, tidak menyala sendiri
+#   /usr/lib/modprobe.d, modules-load.d   mengaktifkan kamera virtual untuk kamera HP
 #   /usr/share/applications, icons, doc
 set -euo pipefail
 umask 022
@@ -43,6 +44,17 @@ sed -e "s|@EXEC@|kcgdesk-control|" -e "s|@ICON@|local.kcgdesk.Control|" \
   ui/local.kcgdesk.Control.desktop.in >"$PKG/usr/share/applications/local.kcgdesk.Control.desktop"
 install -m 644 ui/kcgdesk.svg "$PKG/usr/share/icons/hicolor/scalable/apps/local.kcgdesk.Control.svg"
 install -m 644 linux/copyright "$PKG/usr/share/doc/kcgdesk/copyright"
+# Kamera virtual (lihat linux/siapkan-kamera.sh); modulnya sudah ikut di kernel Ubuntu.
+install -D -m 755 linux/siapkan-kamera.sh "$PKG/usr/lib/kcgdesk/siapkan-kamera.sh"
+sh linux/siapkan-kamera.sh tulis "$PKG/usr/lib"
+cat >"$PKG/DEBIAN/postinst" <<'EOF2'
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+  modprobe v4l2loopback 2>/dev/null || true # tanpa modul ini, hanya fitur kamera HP yang tidak ada
+fi
+EOF2
+chmod 755 "$PKG/DEBIAN/postinst"
 
 # Dependensi: GStreamer (tangkap layar + encode), portal GNOME (izin layar dan
 # input), dan GTK4/libadwaita lewat Python untuk aplikasi pengaturan.
@@ -53,7 +65,8 @@ Version: $VERSION
 Architecture: $ARCH
 Maintainer: $MAINTAINER
 Installed-Size: $(du -sk --exclude=DEBIAN "$PKG" | cut -f1)
-Depends: gstreamer1.0-tools, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, pipewire-bin, libpipewire-0.3-modules, xdg-desktop-portal, xdg-desktop-portal-gnome, python3, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, librsvg2-common
+Depends: gstreamer1.0-tools, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-x, pipewire-bin, libpipewire-0.3-modules, xdg-desktop-portal, xdg-desktop-portal-gnome, python3, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, librsvg2-common
+Recommends: gstreamer1.0-gl, gstreamer1.0-gtk4, gir1.2-gstreamer-1.0
 Suggests: tailscale
 Section: net
 Priority: optional

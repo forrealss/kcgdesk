@@ -294,7 +294,7 @@ func (a *winApp) startAgent(hash, host, port string, tsMode bool) error {
 	}
 	ag, err := startViewerAgent(agentParams{ln: ln, tsOnly: tsMode, access: access, desk: a.desk,
 		starter: a.starter, bitrate: a.o.bitrate, fps: a.o.fps, audio: newAudioBackend(), clip: newWinClipboard(a.tray.Window),
-		onViewers: a.setViewers, onConnect: a.viewerConnected})
+		battery: readBattery, lan: sameNetwork, onViewers: a.setViewers, onConnect: a.viewerConnected})
 	if err != nil {
 		ln.Close()
 		return err

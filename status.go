@@ -26,12 +26,19 @@ type statusFile struct {
 		Sharing bool   `json:"sharing"` // sesi berbagi layar GNOME sedang terbuka
 		Audio   int    `json:"audio"`   // viewer yang sedang mendengarkan suara laptop
 		Mic     bool   `json:"mic"`     // mic HP sedang masuk ke "Mic HP (kcgdesk)"
+		// Kamera HP sedang masuk ke "Kamera HP (kcgdesk)", dan aplikasi yang memakainya.
+		Camera    bool   `json:"camera"`
+		CameraApp string `json:"camera_app"`
 		// Clipboard HP <-> laptop: on, off (izin tersimpan belum mencakup
 		// clipboard), unsupported, atau "" (belum diketahui).
 		Clipboard string `json:"clipboard"`
-		Password  bool   `json:"password"`
-		PID       int    `json:"pid"`
-		Started   string `json:"started"`
+		// Layar laptop: on (menyala), off (dimatikan lewat kcgdesk), atau ""
+		// (tidak bisa dimatikan di laptop ini).
+		Screen   string `json:"screen"`
+		Password bool   `json:"password"`
+		Unlock   bool   `json:"unlock"` // password itu juga bisa membuka kunci laptop dari HP
+		PID      int    `json:"pid"`
+		Started  string `json:"started"`
 	}
 }
 
@@ -64,6 +71,16 @@ func (s *statusFile) SetAV(listeners int, mic bool) {
 	s.write()
 }
 
+func (s *statusFile) SetCamera(phone bool, app string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.st.Camera, s.st.CameraApp = phone, app
+	s.mu.Unlock()
+	s.write()
+}
+
 func (s *statusFile) SetViewers(n int) {
 	if s == nil {
 		return
@@ -90,6 +107,26 @@ func (s *statusFile) SetClipboard(state string) {
 	}
 	s.mu.Lock()
 	s.st.Clipboard = state
+	s.mu.Unlock()
+	s.write()
+}
+
+func (s *statusFile) SetScreen(off bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.st.Screen = map[bool]string{true: "off", false: "on"}[off]
+	s.mu.Unlock()
+	s.write()
+}
+
+func (s *statusFile) SetUnlock(ok bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.st.Unlock = ok
 	s.mu.Unlock()
 	s.write()
 }

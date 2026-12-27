@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+	"github.com/pion/interceptor"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -38,10 +39,18 @@ type agentParams struct {
 	relayKey  string
 	audio     audioBackend                  // suara komputer & mic virtual; nil = tidak ada
 	clip      clipboardBackend              // clipboard komputer; nil = tidak ada
+	screen    screenSwitch                  // mematikan layar komputer; nil = tidak ada
+	lock      screenLock                    // kunci layar komputer; nil = tidak ada
+	noUnlock  bool                          // kuncinya tidak boleh dibuka dari viewer
+	battery   batteryReader                 // baterai komputer; nil = tidak ada
+	lan       lanCheck                      // apakah viewer satu Wi-Fi dengan komputer ini; nil = tidak diperiksa
+	camera    cameraBackend                 // kamera virtual untuk kamera HP; nil = tidak ada
+	onCamera  func(phone bool, app string)  // kamera HP dinyalakan atau dimatikan, dan aplikasi yang memakainya
 	certDir   string                        // folder sertifikat HTTPS (self-signed); "" = tanpa HTTPS
 	onViewers func(n int)                   // jumlah viewer berubah
 	onConnect func(remote string)           // viewer baru tersambung (alamat IP-nya)
 	onAV      func(listeners int, mic bool) // Suara/Mic dinyalakan atau dimatikan
+	onScreen  func(off bool)                // layar komputer dimatikan atau menyala lagi
 }
 
 type viewerAgent struct {
@@ -68,20 +77,28 @@ func startViewerAgent(p agentParams) (*viewerAgent, error) {
 		return nil, err
 	}
 	capt.onViewers = p.onViewers
+	api, probes, err := newWebRTCAPI(p.tsOnly)
+	if err != nil {
+		return nil, err
+	}
 
 	s := &server{auth: p.access, desk: p.desk, track: track, capt: capt,
-		api: newWebRTCAPI(p.tsOnly), peers: map[string]*webrtc.PeerConnection{}, logouts: map[string]bool{},
+		api: api, probes: probes, peers: map[string]*webrtc.PeerConnection{}, logouts: map[string]bool{},
 		share: &sharing{p: p.desk, grace: 10 * time.Second}, onConnect: p.onConnect,
-		chans: map[string]*webrtc.DataChannel{}, onAV: p.onAV}
+		chans: map[string]*webrtc.DataChannel{}, onAV: p.onAV, lock: p.lock, noUnlock: p.noUnlock,
+		battery: p.battery, lan: p.lan}
 	if err := s.setupAudio(p.audio); err != nil {
 		return nil, err
 	}
+	s.setupCamera(p.camera, p.onCamera)
 	s.setupClipboard(p.clip)
+	s.setupScreen(p.screen, p.onScreen)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.HandleFunc("GET /config", s.config)
 	mux.HandleFunc("POST /offer", s.offer)
 	mux.HandleFunc("POST /bye", s.bye)
+	mux.HandleFunc("POST /unlock", s.unlock)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &viewerAgent{srv: s, capt: capt, cancel: cancel, ln: p.ln, Served: make(chan error, 1),
@@ -105,6 +122,7 @@ func startViewerAgent(p agentParams) (*viewerAgent, error) {
 	if p.relayURL != "" {
 		go s.runRelay(ctx, p.relayURL, p.relayKey)
 	}
+	go s.batteryLoop(ctx.Done(), batteryTick)
 	return a, nil
 }
 
@@ -118,6 +136,9 @@ func (a *viewerAgent) Close() {
 	a.srv.share.Shutdown()
 	a.capt.Stop()
 	a.srv.stopAudio()
+	if a.srv.cam != nil {
+		a.srv.cam.Stop()
+	}
 }
 
 // viewerTLS: konfigurasi HTTPS dengan sertifikat self-signed di certDir;
@@ -149,9 +170,13 @@ func (a *viewerAgent) AnnounceStop() {
 // DisconnectAll memutus semua viewer tanpa mematikan agent.
 func (a *viewerAgent) DisconnectAll() { a.srv.closeAllViewers() }
 
+// AnnounceLocked memutus semua viewer karena layar komputer dikunci.
+func (a *viewerAgent) AnnounceLocked() { a.srv.announceLocked() }
+
 // newWebRTCAPI: timeout ICE pendek, supaya viewer yang hilang tanpa pamit
 // (Wi-Fi putus, HP dikunci) cepat dibersihkan dan encoder tidak jalan sia-sia.
-func newWebRTCAPI(tsOnly bool) *webrtc.API {
+// Setiap koneksinya diukur jaringannya, untuk kualitas otomatis.
+func newWebRTCAPI(tsOnly bool, more ...func(*webrtc.SettingEngine)) (*webrtc.API, *probeFactory, error) {
 	se := webrtc.SettingEngine{}
 	se.SetICETimeouts(3*time.Second, 8*time.Second, time.Second)
 	if tsOnly {
@@ -162,5 +187,16 @@ func newWebRTCAPI(tsOnly bool) *webrtc.API {
 		se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 		se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled) // mDNS tidak lewat Tailscale
 	}
-	return webrtc.NewAPI(webrtc.WithSettingEngine(se))
+	for _, f := range more {
+		f(&se)
+	}
+	media, chain, probes := &webrtc.MediaEngine{}, &interceptor.Registry{}, &probeFactory{}
+	if err := media.RegisterDefaultCodecs(); err != nil {
+		return nil, nil, err
+	}
+	if err := probes.register(media, chain); err != nil {
+		return nil, nil, err
+	}
+	return webrtc.NewAPI(webrtc.WithSettingEngine(se), webrtc.WithMediaEngine(media),
+		webrtc.WithInterceptorRegistry(chain)), probes, nil
 }

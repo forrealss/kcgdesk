@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -86,19 +87,27 @@ func pipewireRTPOpus() bool {
 // gstCaptureArgs: suara laptop -> Opus RTP berbingkai RFC 4571 ke fd 3.
 // Caps stereo tepat setelah pipewiresrc, supaya stream PipeWire-nya stereo
 // (tanpa itu PipeWire memberi mono).
-func gstCaptureArgs() []string {
+//
+// lite: mono 32 kbps, 60 ms per paket. Setiap paket membawa ±120 byte tambahan
+// (RTP, SRTP, dan Tailscale), jadi paket 20 ms menghabiskan 48 kbps hanya untuk
+// pembungkusnya, lebih banyak daripada suaranya sendiri.
+func gstCaptureArgs(lite bool) []string {
+	channels, bitrate, frame := 2, 96000, 20
+	if lite {
+		channels, bitrate, frame = 1, 32000, 60
+	}
 	return []string{"-q",
 		"pipewiresrc", `stream-properties="props,stream.capture.sink=true,node.name=kcgdesk-audio,node.description=\"kcgdesk: suara ke HP\""`,
 		"!", "audio/x-raw,channels=2,rate=48000",
 		"!", "audioconvert", "!", "audioresample",
-		"!", "audio/x-raw,rate=48000,channels=2",
-		"!", "opusenc", "bitrate=96000", "frame-size=20",
+		"!", fmt.Sprintf("audio/x-raw,rate=48000,channels=%d", channels),
+		"!", "opusenc", fmt.Sprintf("bitrate=%d", bitrate), fmt.Sprintf("frame-size=%d", frame),
 		"!", "rtpopuspay", fmt.Sprintf("pt=%d", opusPayloadType),
 		"!", "rtpstreampay", "!", "fdsink", "fd=3", "sync=false",
 	}
 }
 
-func (g *gstAudio) StartCapture() (rtpStream, error) {
+func (g *gstAudio) StartCapture(lite bool) (rtpStream, error) {
 	if !g.audio {
 		return nil, errNoAudio
 	}
@@ -108,7 +117,7 @@ func (g *gstAudio) StartCapture() (rtpStream, error) {
 	}
 	defer w.Close()
 	lines := &logLines{prefix: "audio: "}
-	cmd := exec.Command("gst-launch-1.0", gstCaptureArgs()...)
+	cmd := exec.Command("gst-launch-1.0", gstCaptureArgs(lite)...)
 	cmd.ExtraFiles = []*os.File{w} // jadi fd 3 di proses anak
 	cmd.Stdout = lines
 	cmd.Stderr = lines
@@ -117,13 +126,14 @@ func (g *gstAudio) StartCapture() (rtpStream, error) {
 		r.Close()
 		return nil, fmt.Errorf("gst-launch-1.0: %w", err)
 	}
-	return &gstAudioProc{gstProc: gstProc{cmd: cmd, r: r, encoder: "opus"}, lines: lines}, nil
+	return &gstAudioProc{gstProc: gstProc{cmd: cmd, r: r, encoder: "opus"}, lines: lines, lite: lite}, nil
 }
 
 // gstAudioProc: seperti gstProc, tapi error-nya berisi pesan GStreamer.
 type gstAudioProc struct {
 	gstProc
 	lines *logLines
+	lite  bool
 }
 
 func (g *gstAudioProc) Wait(got bool) error {
@@ -134,7 +144,12 @@ func (g *gstAudioProc) Wait(got bool) error {
 	return err
 }
 
-func (g *gstAudioProc) Desc() string { return "gstreamer, opus 96 kbps stereo" }
+func (g *gstAudioProc) Desc() string {
+	if g.lite {
+		return "gstreamer, opus 32 kbps mono"
+	}
+	return "gstreamer, opus 96 kbps stereo"
+}
 
 func (g *gstAudio) StartMic() (micSink, error) {
 	switch {
@@ -226,8 +241,11 @@ func startPipeWireMic() (micSink, error) {
 	}
 	// igmp: selama mic diam, module mencoba bergabung ulang ke grup multicast
 	// setiap 35 detik (padahal alamatnya unicast) dan gagal; tidak berguna.
-	lines := &logLines{prefix: "mic: ", skip: "igmp"}
+	// underrun: di data seluler HP berhenti mengirim selama hening (liteMic di
+	// web/index.html), dan setiap hening dilaporkan sebagai kehabisan suara.
+	lines := &logLines{prefix: "mic: ", skip: []string{"igmp", "underrun"}}
 	cmd := exec.Command("pipewire", "-c", conf)
+	cmd.Env = append(os.Environ(), "PIPEWIRE_LOG_SYSTEMD=false") // kalau tidak, juga menulis langsung ke journal tanpa disaring
 	cmd.Stdout = lines
 	cmd.Stderr = lines
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL} // mic virtual ikut hilang kalau kcgdesk mati
@@ -258,37 +276,18 @@ func gstMicArgs(port int) []string {
 }
 
 func startGstMic() (micSink, error) {
-	// Port bebas di 127.0.0.1 untuk udpsrc.
-	probe, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		return nil, err
-	}
-	port := probe.LocalAddr().(*net.UDPAddr).Port
-	probe.Close()
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		return nil, err
-	}
-	lines := &logLines{prefix: "mic: "}
-	cmd := exec.Command("gst-launch-1.0", gstMicArgs(port)...)
-	cmd.Stdout = lines
-	cmd.Stderr = lines
-	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
-	if err := cmd.Start(); err != nil {
-		conn.Close()
-		return nil, fmt.Errorf("gst-launch-1.0: %w", err)
-	}
-	return newProcMic(cmd, conn, port, lines, nil), nil
+	return startGstUDP("mic: ", func(port int) ([]string, error) { return gstMicArgs(port), nil }, nil)
 }
 
-// procMic: proses mic virtual (pipewire atau gst-launch) yang menerima paket
-// RTP di 127.0.0.1:port.
+// procMic: proses mic atau kamera virtual (pipewire atau gst-launch) yang
+// menerima paket RTP di 127.0.0.1:port.
 type procMic struct {
 	cmd   *exec.Cmd
 	conn  *net.UDPConn
 	dst   *net.UDPAddr
 	lines *logLines
 	done  chan struct{}
+	ended atomic.Bool // ditutup oleh kita, bukan berhenti sendiri
 	err   error
 }
 
@@ -297,6 +296,9 @@ func newProcMic(cmd *exec.Cmd, conn *net.UDPConn, port int, lines *logLines, cle
 		lines: lines, done: make(chan struct{})}
 	go func() {
 		m.err = cmd.Wait()
+		if !m.ended.Load() {
+			lines.release()
+		}
 		if cleanup != nil {
 			cleanup()
 		}
@@ -312,6 +314,7 @@ func (m *procMic) Write(b []byte) error {
 }
 
 func (m *procMic) Close() {
+	m.ended.Store(true)
 	_ = m.cmd.Process.Kill()
 	<-m.done
 }

@@ -4,7 +4,7 @@ package main
 // channel "input" yang sama dengan mouse dan keyboard:
 //   - komputer -> viewer: {"t":"clip","s":"...","secret":true,"cut":true,"init":true}
 //     setiap ada teks disalin di komputer. init = isi yang sudah ada saat
-//     viewer baru tersambung (viewer menyimpannya tanpa memunculkan bar).
+//     viewer baru tersambung (tidak pernah disalin otomatis ke perangkatnya).
 //   - viewer -> komputer: {"t":"clip","s":"...","paste":true} mengisi
 //     clipboard komputer, lalu (kalau paste) menekan Ctrl+V.
 // Clipboard hanya dipakai selama ada viewer tersambung, dan isinya tidak

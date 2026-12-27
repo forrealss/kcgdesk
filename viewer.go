@@ -16,8 +16,10 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 
 	"kcgdesk/web"
@@ -33,14 +35,24 @@ type server struct {
 	onConnect func(remote string)           // viewer baru tersambung (untuk notifikasi di PC); boleh nil
 	acap      *audioCapturer                // suara komputer ke viewer (audio.go); nil = tidak tersedia
 	mic       *micRouter                    // mic HP ke mic virtual komputer; nil = tidak tersedia
+	cam       *cameraRouter                 // kamera HP ke kamera virtual komputer (camera.go); nil = tidak tersedia
 	onAV      func(listeners int, mic bool) // Suara/Mic dinyalakan atau dimatikan; boleh nil
 	clip      clipboardBackend              // clipboard komputer (clipboard.go); nil = tidak tersedia
+	screen    screenSwitch                  // mematikan layar komputer (screenoff.go); nil = tidak tersedia
+	lock      screenLock                    // kunci layar komputer (lock.go); nil = tidak tersedia
+	noUnlock  bool                          // pemilik komputer melarang kuncinya dibuka dari viewer
+	battery   batteryReader                 // baterai komputer (battery.go); nil = tidak ada
+	lan       lanCheck                      // apakah viewer satu Wi-Fi dengan komputer ini (lan.go); nil = tidak diperiksa
+	probes    *probeFactory                 // pengukur jaringan per koneksi (network.go); nil = tidak diukur
+	quality   qualityState                  // kualitas gambar yang berlaku (quality.go)
 
 	mu       sync.Mutex
 	peers    map[string]*webrtc.PeerConnection // id viewer -> koneksi, untuk bye
 	logouts  map[string]bool                   // viewer yang menekan Keluar
+	nets     map[string]*netProbe              // id viewer -> pengukur jaringannya
 	chans    map[string]*webrtc.DataChannel    // id viewer -> data channel "input", untuk kabar Suara/Mic/clipboard
 	lastClip *clipText                         // isi clipboard komputer terakhir, untuk viewer yang baru tersambung
+	lastBatt *batteryInfo                      // keadaan baterai terakhir yang dibaca
 }
 
 // closeAllViewers memutus semua viewer, mis. saat layar dikunci. Viewer akan
@@ -96,12 +108,14 @@ type viewer struct {
 	mu      sync.Mutex
 	started bool
 	done    bool
+	hidden  bool // tetap tersambung, tapi sedang tidak melihat layar (pesan "view")
 }
 
 // newViewer membuat koneksi WebRTC dari offer SDP browser, lalu mengembalikan
 // answer (kandidat ICE sudah lengkap, tanpa trickle) dan id viewer untuk bye.
-// ice berisi server STUN/TURN; kosong untuk jalur LAN.
-func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) (string, string, error) {
+// ice berisi server STUN/TURN; kosong untuk jalur LAN. hidden: viewer ini belum
+// mau melihat layar (mis. HP yang sedang jadi kamera menyambung ulang).
+func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string, hidden bool) (string, string, error) {
 	// Buka berbagi layar (kalau belum) sebelum menjawab, supaya kegagalan
 	// (layar terkunci, izin perlu disetujui ulang) langsung tampil di viewer.
 	if err := s.share.Acquire(); err != nil {
@@ -119,7 +133,7 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 		})
 	}
 
-	pc, err := s.api.NewPeerConnection(webrtc.Configuration{ICEServers: ice})
+	pc, probe, err := s.probes.newPeer(s.api, webrtc.Configuration{ICEServers: ice})
 	if err != nil {
 		release(false)
 		return "", "", statusError{http.StatusInternalServerError, err.Error()}
@@ -134,7 +148,7 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 		release(false)
 		return "", "", statusError{http.StatusInternalServerError, err.Error()}
 	}
-	go drainRTCP(sender.Read)
+	go s.readScreenRTCP(sender)
 
 	// Suara (track Opus bersama) dan mic HP, kalau komputer ini mendukung dan
 	// browser menawarkan baris audio. Keduanya baru mengalir setelah
@@ -154,12 +168,22 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 		}
 		go drainRTCP(tr.Sender().Read)
 	}
-	if canMic {
+	// Kamera HP: baris video kedua di offer, hanya dari HP ke sini. Seperti mic,
+	// gambarnya baru mengalir setelah dinyalakan dari HP (pesan "cam").
+	canCam := s.cam != nil && strings.Count(offerSDP, "m=video") > 1
+	var camKeyframe atomic.Pointer[func()]
+	if canMic || canCam {
 		pc.OnTrack(func(t *webrtc.TrackRemote, r *webrtc.RTPReceiver) {
-			if t.Kind() != webrtc.RTPCodecTypeAudio {
+			go drainRTCP(r.Read)
+			if t.Kind() == webrtc.RTPCodecTypeVideo {
+				if canCam {
+					s.readCamera(id, pc, t, func(ask func()) { camKeyframe.Store(&ask); ask() })
+				}
 				return
 			}
-			go drainRTCP(r.Read)
+			if !canMic {
+				return
+			}
 			pt := uint8(t.PayloadType())
 			for {
 				p, _, err := t.ReadRTP()
@@ -173,13 +197,44 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 		})
 	}
 
+	v := &viewer{hidden: hidden}
+	// setView: viewer ini berhenti atau mulai lagi melihat layar. Selama tidak
+	// melihat, layarnya tidak dikirim (hemat kuota HP) dan jaringannya tidak ikut
+	// menentukan kualitas.
+	setView := func(on bool) {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		if v.done || v.hidden == !on {
+			return
+		}
+		var track webrtc.TrackLocal
+		if on {
+			track = s.track
+		}
+		if err := sender.ReplaceTrack(track); err != nil {
+			log.Printf("viewer %s: kiriman layar tidak bisa diubah: %v", who, err)
+			return
+		}
+		v.hidden = !on
+		s.measure(id, probe, on)
+		if !v.started {
+			return
+		}
+		if on {
+			s.capt.Show()
+			s.capt.NeedKey() // encodernya bisa sudah jalan untuk viewer lain
+		} else {
+			s.capt.Hide()
+		}
+	}
+
 	input := newInputHandler(s.desk)
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
 		if dc.Label() != "input" {
 			return
 		}
 		// ukuran layar asli (untuk skala scroll), OS (untuk teks & pintasan),
-		// fitur suara yang tersedia (untuk tombol Suara/Mic), dan clipboard
+		// dan fitur yang tersedia: Suara/Mic, clipboard, layar mati, kunci
 		dc.OnOpen(func() {
 			s.mu.Lock()
 			if s.peers[id] != nil {
@@ -189,6 +244,11 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 				s.chans[id] = dc
 			}
 			s.mu.Unlock()
+			v.mu.Lock()
+			if v.hidden { // selama negosiasi tracknya harus ada; baru sekarang bisa dilepas
+				_ = sender.ReplaceTrack(nil)
+			}
+			v.mu.Unlock()
 			st := s.desk.CurrentStream()
 			clipOK, clipWhy := s.clipCaps()
 			size, _ := json.Marshal(struct {
@@ -200,23 +260,56 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 				Mic     bool   `json:"mic"`
 				Clip    bool   `json:"clip"`
 				ClipWhy string `json:"clipwhy,omitempty"`
-			}{"size", st.Width, st.Height, runtime.GOOS, canAudio, canMic, clipOK, clipWhy})
+				Screen  bool   `json:"screen"`
+				Lock    bool   `json:"lock"`
+				Unlock  bool   `json:"unlock"`
+			}{"size", st.Width, st.Height, runtime.GOOS, canAudio, canMic, clipOK, clipWhy,
+				s.screen != nil, s.lock != nil, s.canUnlock()})
 			_ = dc.SendText(string(size))
+			if s.screen != nil {
+				_ = dc.SendText(screenMessage(s.screen.Off(), s.screen.LockTouch(), "", ""))
+			}
+			s.sendBattery(func(msg string) { _ = dc.SendText(msg) })
 			s.sendLastClip(dc)
 			s.clipWatch()
 		})
 		dc.OnMessage(func(m webrtc.DataChannelMessage) {
-			if name, ok := qualityRequest(m.Data); ok {
-				s.setQuality(name, dc)
+			if string(m.Data) == `{"t":"ping"}` { // HP mengukur antrean kirimannya (kamera)
+				_ = dc.SendText(`{"t":"pong"}`)
 				return
 			}
-			if kind, on, ok := avRequest(m.Data); ok {
-				s.setAV(id, who, kind, on, dc)
+			if want, ok := qualityRequest(m.Data); ok {
+				s.setQuality(id, want)
+				return
+			}
+			if kind, on, lite, ok := avRequest(m.Data); ok {
+				s.setAV(id, who, kind, on, lite, dc)
 				return
 			}
 			if text, paste, ok := clipRequest(m.Data); ok {
 				// goroutine: menunggu sebentar sebelum Ctrl+V
 				go s.setClip(who, text, paste, func(msg string) { _ = dc.SendText(msg) })
+				return
+			}
+			if off, lock, ok := screenRequest(m.Data); ok {
+				go s.setScreen(who, off, lock, func(msg string) { _ = dc.SendText(msg) })
+				return
+			}
+			if kind, on, ok := camRequest(m.Data); ok {
+				if kind == "view" {
+					setView(on)
+					return
+				}
+				// Tidak di goroutine: nyala dan mati harus berurutan.
+				s.setCamera(who, cameraFeed{id: id, mime: cameraMime(pc), keyframe: func() {
+					if ask := camKeyframe.Load(); ask != nil {
+						(*ask)()
+					}
+				}}, on, func(msg string) { _ = dc.SendText(msg) })
+				return
+			}
+			if lockRequest(m.Data) {
+				go s.setLock(who, func(msg string) { _ = dc.SendText(msg) })
 				return
 			}
 			input.handle(m.Data)
@@ -230,7 +323,10 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 	s.mu.Lock()
 	s.peers[id] = pc
 	s.mu.Unlock()
-	v := &viewer{}
+	if probe != nil {
+		probe.onReport = s.autoStep
+		s.measure(id, probe, !hidden)
+	}
 	pc.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
 		log.Printf("viewer %s: %s", who, st)
 		v.mu.Lock()
@@ -239,7 +335,12 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 		case webrtc.PeerConnectionStateConnected:
 			if !v.started && !v.done {
 				v.started = true
-				s.capt.Acquire()
+				if v.hidden {
+					s.capt.change(1, 1)
+				} else {
+					s.capt.Acquire()
+					s.capt.NeedKey()
+				}
 				if s.onConnect != nil {
 					host, _, err := net.SplitHostPort(who)
 					if err != nil {
@@ -255,11 +356,18 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 				v.done = true
 				s.mu.Lock()
 				delete(s.peers, id)
+				delete(s.nets, id)
 				s.mu.Unlock()
 				input.releaseAll()
 				s.dropAV(id)
+				if s.cam != nil {
+					s.cam.Off(id)
+				}
+				s.leaveAuto(id)
 				s.clipWatch()
-				if v.started {
+				if v.started && v.hidden {
+					s.capt.change(-1, -1)
+				} else if v.started {
 					s.capt.Release()
 				}
 				s.mu.Lock()
@@ -297,6 +405,23 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string) 
 	return monoMic(pc.LocalDescription().SDP), id, nil
 }
 
+// readScreenRTCP membaca laporan browser tentang video layar. Browser meminta
+// gambar utuh kalau ada paket yang tidak juga sampai walau sudah dikirim ulang.
+func (s *server) readScreenRTCP(sender *webrtc.RTPSender) {
+	for {
+		pkts, _, err := sender.ReadRTCP()
+		if err != nil {
+			return
+		}
+		for _, p := range pkts {
+			switch p.(type) {
+			case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
+				s.capt.NeedKey()
+			}
+		}
+	}
+}
+
 // closeViewer menutup koneksi viewer berdasarkan id (dari bye). id acak
 // 128-bit dan hanya diketahui viewer yang lolos token, jadi cukup sebagai bukti.
 // logout=true: viewer menekan Keluar, jadi berbagi layar ditutup tanpa jeda.
@@ -320,25 +445,30 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(web.Index)
 }
 
-// config memberi daftar server ICE ke viewer. Di LAN tidak perlu STUN/TURN.
+// config memberi daftar server ICE ke viewer (di LAN tidak perlu STUN/TURN), dan
+// apakah komputernya sedang terkunci (lock.go).
 func (s *server) config(w http.ResponseWriter, r *http.Request) {
 	if !s.authorize(w, r) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = io.WriteString(w, `{"iceServers":[]}`)
+	_ = json.NewEncoder(w).Encode(s.viewerConfig())
 }
 
 func (s *server) offer(w http.ResponseWriter, r *http.Request) {
 	if !s.authorize(w, r) {
 		return
 	}
-	var offer webrtc.SessionDescription
+	var offer struct {
+		webrtc.SessionDescription
+		View *bool  `json:"view"` // false = jangan kirim layar dulu
+		Net  string `json:"net"`  // jenis jaringan menurut browser, untuk log
+	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&offer); err != nil || offer.Type != webrtc.SDPTypeOffer {
 		http.Error(w, "offer tidak valid", http.StatusBadRequest)
 		return
 	}
-	sdp, id, err := s.newViewer(offer.SDP, nil, r.RemoteAddr)
+	sdp, id, err := s.newViewer(offer.SDP, nil, r.RemoteAddr, offer.View != nil && !*offer.View)
 	if err != nil {
 		code := http.StatusInternalServerError
 		var se statusError
@@ -348,12 +478,18 @@ func (s *server) offer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), code)
 		return
 	}
+	lan := s.onLAN(r.RemoteAddr)
+	if lan != nil {
+		log.Printf("viewer %s: %s; menurut browsernya: %s", r.RemoteAddr, lanText(*lan), netName(offer.Net))
+		go s.watchLAN(id, r.RemoteAddr, lan)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
 		Type string `json:"type"`
 		SDP  string `json:"sdp"`
-		ID   string `json:"id"` // dipakai viewer untuk bye saat tab ditutup
-	}{"answer", sdp, id})
+		ID   string `json:"id"`            // dipakai viewer untuk bye saat tab ditutup
+		LAN  *bool  `json:"lan,omitempty"` // satu Wi-Fi dengan komputer ini (lan.go)
+	}{"answer", sdp, id, lan})
 }
 
 // bye dipanggil viewer lewat navigator.sendBeacon saat tab ditutup/di-reload,

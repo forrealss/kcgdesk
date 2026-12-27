@@ -7,6 +7,7 @@ systemd user (kcgdesk.service); aplikasi ini hanya mengendalikannya, jadi
 menutup jendela tidak mematikan kcgdesk.
 """
 
+import glob
 import json
 import os
 import shutil
@@ -42,10 +43,20 @@ CLIP_TEXT = {
     "off": "Belum diizinkan · perlu izin GNOME sekali lagi, di depan laptop",
     "unsupported": "Belum didukung Ubuntu di laptop ini",
 }
+# Kamera virtual tempat kamera HP masuk (linux/siapkan-kamera.sh, camera.go).
+CAMERA_LABEL = "Kamera HP (kcgdesk)"
+SCREEN_TEXT = {
+    "on": "Bisa dibuat gelap seperti sleep, tapi tetap dipakai dari HP. Begitu disentuh, laptop terkunci.",
+    "off": "Sedang mati · begitu disentuh, laptop terkunci dan layarnya menyala",
+    "": "Tidak bisa dimatikan lewat kcgdesk di laptop ini",
+    None: "Tersedia setelah kcgdesk dinyalakan ulang",  # yang jalan masih versi lama
+}
 
 CSS = """
 .qr-frame { background: white; border-radius: 12px; padding: 12px; }
 .footnote { opacity: 0.7; }
+.camera { background: black; color: white; }
+.camera headerbar { background: rgba(0, 0, 0, 0.55); color: white; }
 """
 
 
@@ -68,6 +79,44 @@ def read_status():
         return None
 
 
+def camera_device():
+    """Perangkat kamera virtual kcgdesk; None = belum disiapkan."""
+    for f in glob.glob("/sys/class/video4linux/*/name"):
+        try:
+            with open(f, encoding="utf-8") as h:
+                if h.read().strip() == CAMERA_LABEL:
+                    return "/dev/" + os.path.basename(os.path.dirname(f))
+        except OSError:
+            pass
+    return None
+
+
+def camera_source():
+    """Gambar untuk jendela Kamera HP; None = kamera HP belum menyala.
+
+    Bukan dari kamera virtualnya: itu hanya bisa dibaca satu aplikasi dalam satu
+    waktu, jadi jendela yang terbuka akan menghalangi Zoom (lihat camera_linux.go).
+    """
+    socks = glob.glob(os.path.join(RUNTIME, "kamera-*.sock"))
+    try:
+        return "unixfdsrc socket-path=" + max(socks, key=os.path.getmtime)
+    except (ValueError, OSError):
+        return None
+
+
+def camera_supported():
+    """Kernel Ubuntu ini punya modul kamera virtual."""
+    try:
+        return subprocess.run(["modinfo", "-n", "v4l2loopback"], capture_output=True, timeout=3).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def camera_setup_script():
+    in_project = os.path.join(os.path.dirname(HERE), "linux", "siapkan-kamera.sh")
+    return in_project if os.path.isfile(in_project) else "/usr/lib/kcgdesk/siapkan-kamera.sh"
+
+
 def password_configured():
     try:
         with open(ENV_FILE, encoding="utf-8") as f:
@@ -76,9 +125,96 @@ def password_configured():
         return False
 
 
+class CameraWindow(Adw.Window):
+    """Jendela yang isinya hanya gambar kamera HP, untuk dipilih di Share Screen.
+
+    Judulnya disembunyikan selama mouse tidak di atas jendela, supaya tidak ikut
+    terlihat; jendelanya bisa digeser dengan menarik gambarnya.
+    """
+
+    def __init__(self, parent):
+        super().__init__(title="Kamera HP", default_width=960, default_height=540, application=parent.get_application())
+        self.pipe = None
+        self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True, alternative_text="Kamera HP")
+        self.hint = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER, margin_start=24, margin_end=24,
+                              label="Menunggu kamera HP.\nDi HP: buka Menu, lalu ketuk Kamera HP.")
+        self.stack = Gtk.Stack()
+        self.stack.add_child(self.hint)
+        self.stack.add_child(self.picture)
+        handle = Gtk.WindowHandle(child=self.stack)
+        self.view = Adw.ToolbarView(content=handle, extend_content_to_top_edge=True)
+        self.view.add_css_class("camera")
+        self.view.add_top_bar(Adw.HeaderBar())
+        self.set_content(self.view)
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", lambda *_: self.show_bar())
+        motion.connect("leave", lambda *_: self.view.set_reveal_top_bars(self.pipe is None))
+        self.view.add_controller(motion)
+        self.hide_id = 0
+        self.connect("close-request", self.on_close)
+        self.retry()
+        self.timer = GLib.timeout_add_seconds(1, self.retry)
+
+    def show_bar(self):
+        self.view.set_reveal_top_bars(True)
+        if self.hide_id:
+            GLib.source_remove(self.hide_id)
+
+        def hide():
+            self.hide_id = 0
+            self.view.set_reveal_top_bars(self.pipe is None)
+            return GLib.SOURCE_REMOVE
+
+        self.hide_id = GLib.timeout_add_seconds(2, hide)
+
+    def retry(self):
+        source = None if self.pipe else camera_source()
+        if not source:
+            return GLib.SOURCE_CONTINUE
+        gi.require_version("Gst", "1.0")
+        from gi.repository import Gst
+        Gst.init(None)
+        try:
+            self.pipe = Gst.parse_launch(source + " ! queue ! videoconvert ! gtk4paintablesink name=sink sync=false")
+        except GLib.Error:
+            self.hint.set_label("Pasang dulu paket gstreamer1.0-gtk4, lalu buka lagi jendela ini.")
+            return GLib.SOURCE_CONTINUE
+        sink = self.pipe.get_by_name("sink")
+        bus = self.pipe.get_bus()
+        bus.add_signal_watch()
+        bus.connect("message::error", lambda *_: self.stop())
+        bus.connect("message::eos", lambda *_: self.stop())
+        bus.connect("message::async-done", lambda *_: self.started())
+        self.picture.set_paintable(sink.props.paintable)
+        self.pipe.set_state(Gst.State.PLAYING)
+        return GLib.SOURCE_CONTINUE
+
+    def started(self):
+        if self.pipe:
+            self.stack.set_visible_child(self.picture)
+            self.show_bar()
+
+    def stop(self):
+        if self.pipe:
+            from gi.repository import Gst
+            self.pipe.get_bus().remove_signal_watch()
+            self.pipe.set_state(Gst.State.NULL)
+            self.pipe = None
+        self.stack.set_visible_child(self.hint)
+        self.view.set_reveal_top_bars(True)
+
+    def on_close(self, _win):
+        GLib.source_remove(self.timer)
+        if self.hide_id:
+            GLib.source_remove(self.hide_id)
+            self.hide_id = 0
+        self.stop()
+        return False
+
+
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="kcgdesk", default_width=440, default_height=740)
+        super().__init__(application=app, title="kcgdesk", default_width=440, default_height=1010)
         self.busy = False     # sedang menyalakan/mematikan
         self.syncing = False  # sedang menyamakan saklar dengan status asli (bukan klik user)
         self.qr_key = None    # mtime qr.svg yang sedang tampil
@@ -93,8 +229,20 @@ class Window(Adw.ApplicationWindow):
         self.active_row = Adw.SwitchRow(title="kcgdesk aktif", subtitle="…")
         self.auto_row = Adw.SwitchRow(title="Nyalakan otomatis",
                                       subtitle="Menyala sendiri setiap kali kamu login ke Ubuntu")
+        self.screen_row = Adw.ActionRow(title="Layar laptop", subtitle="…")
+        self.screen_btn = Gtk.Button(label="Matikan", valign=Gtk.Align.CENTER, visible=False)
+        self.screen_btn.connect("clicked", self.on_screen)
+        self.screen_row.add_suffix(self.screen_btn)
         group.add(self.active_row)
         group.add(self.auto_row)
+        group.add(self.screen_row)
+        self.camera_row = Adw.ActionRow(title="Kamera HP", subtitle="…")
+        self.camera_btn = Gtk.Button(label="Siapkan…", valign=Gtk.Align.CENTER, visible=False)
+        self.camera_btn.connect("clicked", self.on_camera)
+        self.camera_row.add_suffix(self.camera_btn)
+        self.camera_ok = camera_supported()
+        self.camera_win = None
+        group.add(self.camera_row)
         page.add(group)
 
         # akses dari HP: alamat + QR
@@ -198,7 +346,9 @@ class Window(Adw.ApplicationWindow):
             self.qr_key = None
 
         self.pass_row.set_subtitle(
-            "Aktif · diminta setiap membuka kcgdesk di HP" if has_pass else "Belum diatur · akses memakai token di QR")
+            "Belum diatur · akses memakai token di QR" if not has_pass
+            else "Aktif · untuk membuka kcgdesk di HP, dan membuka kunci laptop dari HP" if st and st.get("unlock")
+            else "Aktif · diminta setiap membuka kcgdesk di HP")
         self.pass_btn.set_label("Ganti…" if has_pass else "Atur…")
 
         clip = st.get("clipboard", "") if st else ""
@@ -207,7 +357,28 @@ class Window(Adw.ApplicationWindow):
         else:
             self.clip_row.set_subtitle("Statusnya tampil saat kcgdesk menyala")
         self.clip_btn.set_visible(clip == "off" and not self.busy)
+
+        screen = st.get("screen") if st else None
+        self.screen_row.set_subtitle(SCREEN_TEXT.get(screen, "") if st else "Bisa dimatikan saat kcgdesk menyala")
+        self.screen_btn.set_label("Nyalakan" if screen == "off" else "Matikan")
+        self.screen_btn.set_visible(screen in ("on", "off") and not self.busy)
+        self.show_camera(st)
         return GLib.SOURCE_CONTINUE
+
+    def show_camera(self, st):
+        ready = camera_device() is not None
+        if st and "camera" not in st:
+            text = "Tersedia setelah kcgdesk dinyalakan ulang"  # yang jalan masih versi lama
+        elif not ready:
+            text = ("Pakai kamera HP di Zoom, Discord, atau Meet. Disiapkan sekali, dengan password laptop."
+                    if self.camera_ok else "Belum didukung Ubuntu di laptop ini")
+        elif st and st["camera"]:
+            text = "HP sedang jadi kamera · " + ("dipakai " + st["camera_app"] if st.get("camera_app") else "belum dipakai aplikasi")
+        else:
+            text = f"Siap · nyalakan dari Menu di HP, lalu pilih “{CAMERA_LABEL}” di Zoom"
+        self.camera_row.set_subtitle(text)
+        self.camera_btn.set_label("Buka jendela" if ready else "Siapkan…")
+        self.camera_btn.set_visible((ready or self.camera_ok) and not self.busy)
 
     def show_qr(self):
         path = os.path.join(RUNTIME, "qr.svg")
@@ -273,6 +444,34 @@ class Window(Adw.ApplicationWindow):
         if st and st.get("url"):
             self.get_clipboard().set(st["url"])
             self.toast("Alamat disalin")
+
+    def on_screen(self, _btn):
+        # Hanya ke proses utama: encoder di dalam service yang sama akan mati oleh sinyal ini.
+        dark = (read_status() or {}).get("screen") == "off"
+        self.run(["systemctl", "--user", "kill", "--kill-whom=main", "--signal=" + ("SIGUSR2" if dark else "SIGUSR1"), SERVICE],
+                 self.finish, "Layar laptop dinyalakan" if dark else "Layar laptop dimatikan")
+
+    def on_camera(self, _btn):
+        if camera_device() is None:
+            self.busy = True
+            self.camera_btn.set_visible(False)
+            self.run(["pkexec", "/bin/sh", camera_setup_script()], self.camera_prepared,
+                     f"Siap. Nyalakan dari Menu di HP, lalu pilih “{CAMERA_LABEL}” di Zoom")
+            return
+        if not self.camera_win:
+            try:
+                gi.require_version("Gst", "1.0")
+            except ValueError:
+                self.toast("Pasang dulu paket gir1.2-gstreamer-1.0 dan gstreamer1.0-gtk4")
+                return
+            self.camera_win = CameraWindow(self)
+            # bukan "destroy": itu baru datang setelah rujukan di sini dilepas
+            self.camera_win.connect("close-request", lambda _w: setattr(self, "camera_win", None))
+        self.camera_win.present()
+
+    def camera_prepared(self, ok, msg):
+        # pkexec: pengguna menutup dialog password
+        self.finish(ok, msg if ok or "dismissed" not in msg else "Dibatalkan")
 
     def on_password(self, _btn):
         dialog = Adw.AlertDialog(

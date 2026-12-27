@@ -263,7 +263,7 @@ func TestEndToEndFFmpegViewer(t *testing.T) {
 	_ = client.SetLocalDescription(offer)
 	<-gathered
 
-	answer, id, err := s.newViewer(client.LocalDescription().SDP, nil, "127.0.0.1:5555")
+	answer, id, err := s.newViewer(client.LocalDescription().SDP, nil, "127.0.0.1:5555", false)
 	if err != nil {
 		t.Fatalf("newViewer: %v", err)
 	}

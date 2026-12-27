@@ -17,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/pion/rtcp"
 )
 
 // firstFrameWait: gambar pertama biasanya keluar dalam ±0,2 detik.
@@ -70,21 +72,28 @@ func vaHasVBR() bool {
 // encoder berhenti menambah bit begitu teks sudah tajam; tanpa itu keyframe
 // layar diam terus membesar. Angkanya diukur di Radeon 760M: dibanding CBR,
 // teks dan gerakan sama tajam, dan puncak serta keyframe-nya lebih kecil.
-func vaRateControl(encoder string, kbps int) string {
+func vaRateControl(encoder string, p encodeParams) string {
 	if encoder == "va-cbr" {
-		return fmt.Sprintf("rate-control=cbr bitrate=%d", kbps)
+		return fmt.Sprintf("rate-control=cbr bitrate=%d", p.Kbps)
 	}
-	return fmt.Sprintf("rate-control=vbr bitrate=%d target-percentage=80 min-qp=20", kbps*80/100)
+	return fmt.Sprintf("rate-control=vbr bitrate=%d target-percentage=80 min-qp=%d", p.Kbps*80/100, p.minQP())
 }
+
+const (
+	// screenSSRC: alamat aliran video ini di dalam pipeline, untuk KeyFrame.
+	screenSSRC = 0x6b636776 // "kcgv"
+	// gopMax: jarak terjauh yang diterima encoder antara dua gambar utuh
+	// (keyframe). Yang diperlukan diminta lewat KeyFrame; lihat keyPacer.
+	gopMax = 1024
+)
 
 func gstPipeline(encoder string, node uint32, p encodeParams) (string, error) {
 	if err := checkFPS(p.FPS); err != nil {
 		return "", err
 	}
 	fps, kbps := p.FPS, p.Kbps
-	gop := fps * 2 // keyframe tiap ±2 detik: viewer baru / paket hilang cepat pulih
 	// keepalive-time: kirim ulang frame terakhir tiap 50 ms saat layar diam,
-	// supaya keyframe periodik tetap muncul dan viewer baru cepat dapat gambar.
+	// supaya gambarnya terus ditajamkan dan viewer baru cepat dapat gambar.
 	// videorate drop-only: layar 144 Hz tidak perlu dikirim 144 fps; buang
 	// kelebihannya supaya hemat kuota dan encoder. Framerate keluarannya harus
 	// dikunci di caps: pipewiresrc memberi framerate variabel (0/1), dan tanpa
@@ -101,17 +110,21 @@ func gstPipeline(encoder string, node uint32, p encodeParams) (string, error) {
 	switch encoder {
 	case "va", "va-cbr": // GPU (VA-API); vapostproc sekaligus mengubah format dan ukuran
 		enc = fmt.Sprintf("vapostproc ! video/x-raw(memory:VAMemory),format=NV12%s "+
-			"! vah264enc %s key-int-max=%d b-frames=0 target-usage=7", size, vaRateControl(encoder, kbps), gop)
+			"! vah264enc %s key-int-max=%d b-frames=0 target-usage=7", size, vaRateControl(encoder, p), gopMax)
 	case "openh264": // CPU, cadangan kalau VA-API bermasalah
 		enc = fmt.Sprintf("videoconvert n-threads=4 ! videoscale ! video/x-raw,format=I420%s "+
-			"! openh264enc bitrate=%d gop-size=%d usage-type=screen complexity=low rate-control=bitrate", size, kbps*1000, gop)
+			"! openh264enc bitrate=%d gop-size=%d usage-type=screen complexity=low rate-control=bitrate", size, kbps*1000, gopMax)
 	default:
 		return "", fmt.Errorf("encoder %q tidak dikenal (pilih va atau openh264)", encoder)
 	}
 	// rtpstreampay = framing RFC 4571 (panjang 2 byte + paket), aman lewat pipe.
+	// rtpsession: permintaan gambar utuh yang masuk lewat fd 5 (KeyFrame)
+	// diteruskannya ke encoder.
 	sink := fmt.Sprintf("video/x-h264,profile=constrained-baseline ! h264parse "+
-		"! rtph264pay pt=%d mtu=1200 config-interval=-1 aggregate-mode=zero-latency "+
-		"! rtpstreampay ! fdsink fd=4 sync=false", rtpPayloadType)
+		"! rtph264pay pt=%d ssrc=%d mtu=1200 config-interval=-1 aggregate-mode=zero-latency "+
+		"! ses.send_rtp_sink rtpsession name=ses ses.send_rtp_src "+
+		"! rtpstreampay ! fdsink fd=4 sync=false "+
+		"fdsrc fd=5 ! application/x-rtcp-stream ! rtpstreamdepay ! ses.recv_rtcp_sink", rtpPayloadType, screenSSRC)
 	return src + " ! " + enc + " ! " + sink, nil
 }
 
@@ -125,30 +138,55 @@ func (g *gstStarter) Start(p encodeParams) (rtpStream, error) {
 		return nil, err
 	}
 	defer pw.Close()
+	return startGst(desc, pw, g.encoder)
+}
+
+// startGst menjalankan hasil gstPipeline; source jadi fd 3 di sana.
+func startGst(desc string, source *os.File, encoder string) (*gstProc, error) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
 	defer w.Close()
+	ctlR, ctlW, err := os.Pipe()
+	if err != nil {
+		r.Close()
+		return nil, err
+	}
+	defer ctlR.Close()
 
 	cmd := exec.Command("gst-launch-1.0", append([]string{"-q"}, strings.Fields(desc)...)...)
-	cmd.ExtraFiles = []*os.File{pw, w} // jadi fd 3 dan fd 4 di proses anak
+	cmd.ExtraFiles = []*os.File{source, w, ctlR} // jadi fd 3, 4, dan 5 di proses anak
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL} // ikut mati kalau kcgdesk mati
 	if err := cmd.Start(); err != nil {
 		r.Close()
+		ctlW.Close()
 		return nil, fmt.Errorf("gst-launch-1.0: %w", err)
 	}
-	return &gstProc{cmd: cmd, r: r, encoder: g.encoder}, nil
+	return &gstProc{cmd: cmd, r: r, ctl: ctlW, encoder: encoder}, nil
 }
 
 // gstProc membaca paket RTP berbingkai RFC 4571 dari pipe gst-launch.
 type gstProc struct {
 	cmd     *exec.Cmd
 	r       *os.File
+	ctl     *os.File // permintaan gambar utuh; nil = tidak bisa diminta
 	encoder string
 	hdr     [2]byte
+}
+
+// KeyFrame meminta gambar utuh: pesan RTCP yang sama dengan yang dikirim browser
+// kalau ada paket yang hilang. Hasilnya keluar di gambar berikutnya.
+func (g *gstProc) KeyFrame() {
+	if g.ctl == nil {
+		return
+	}
+	b, err := (&rtcp.PictureLossIndication{SenderSSRC: 1, MediaSSRC: screenSSRC}).Marshal()
+	if err == nil {
+		_, _ = g.ctl.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(b))), b...))
+	}
 }
 
 func (g *gstProc) Next() ([]byte, error) {
@@ -167,6 +205,9 @@ func (g *gstProc) Abort() { g.Kill() }
 
 func (g *gstProc) Wait(bool) error {
 	g.r.Close()
+	if g.ctl != nil {
+		g.ctl.Close()
+	}
 	return g.cmd.Wait()
 }
 
