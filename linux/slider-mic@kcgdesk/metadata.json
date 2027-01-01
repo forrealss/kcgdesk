@@ -1,0 +1,7 @@
+{
+  "uuid": "slider-mic@kcgdesk",
+  "name": "Slider mic selalu tampil (kcgdesk)",
+  "description": "Slider mic selalu ada di menu kanan atas, di bawah slider volume, juga selama tidak ada aplikasi yang memakai mic. Ikon mic di bar atas tetap hanya muncul selama mic dipakai.",
+  "shell-version": ["46", "47", "48", "49", "50", "51"],
+  "url": "https://github.com/forrealss/kcgdesk"
+}

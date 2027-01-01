@@ -184,14 +184,14 @@ func (s *server) newViewer(offerSDP string, ice []webrtc.ICEServer, who string, 
 			if !canMic {
 				return
 			}
-			pt := uint8(t.PayloadType())
+			pt, level := uint8(t.PayloadType()), audioLevel(r)
 			for {
 				p, _, err := t.ReadRTP()
 				if err != nil {
 					return
 				}
 				if p.PayloadType == pt { // hanya Opus yang dinegosiasikan
-					s.mic.Write(id, p)
+					s.mic.Write(id, p, level(p))
 				}
 			}
 		})

@@ -90,6 +90,9 @@ func startViewerAgent(p agentParams) (*viewerAgent, error) {
 	if err := s.setupAudio(p.audio); err != nil {
 		return nil, err
 	}
+	if s.mic != nil {
+		s.mic.Keep()
+	}
 	s.setupCamera(p.camera, p.onCamera)
 	s.setupClipboard(p.clip)
 	s.setupScreen(p.screen, p.onScreen)
@@ -192,6 +195,10 @@ func newWebRTCAPI(tsOnly bool, more ...func(*webrtc.SettingEngine)) (*webrtc.API
 	}
 	media, chain, probes := &webrtc.MediaEngine{}, &interceptor.Registry{}, &probeFactory{}
 	if err := media.RegisterDefaultCodecs(); err != nil {
+		return nil, nil, err
+	}
+	// Kerasnya suara di setiap paket mic, untuk penyangganya (micpacer.go).
+	if err := media.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: audioLevelURI}, webrtc.RTPCodecTypeAudio); err != nil {
 		return nil, nil, err
 	}
 	if err := probes.register(media, chain); err != nil {

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Membuat paket Ubuntu kcgdesk: dist/kcgdesk_<versi>_<arsitektur>.deb
 #
-#   VERSION=0.1.0 linux/build-deb.sh
-#   ARCH=arm64 VERSION=0.1.0 linux/build-deb.sh   # untuk laptop ARM64
+#   VERSION=0.2.0 linux/build-deb.sh
+#   ARCH=arm64 VERSION=0.2.0 linux/build-deb.sh   # untuk laptop ARM64
 #
 # Butuh: go dan dpkg-deb (bawaan Ubuntu). Tidak perlu sudo.
 #
@@ -11,12 +11,13 @@
 #   /usr/bin/kcgdesk-control              aplikasi pengaturan (GTK4 + libadwaita)
 #   /usr/lib/systemd/user/kcgdesk.service layanan per pengguna, tidak menyala sendiri
 #   /usr/lib/modprobe.d, modules-load.d   mengaktifkan kamera virtual untuk kamera HP
+#   /usr/share/gnome-shell/extensions     slider mic yang selalu tampil; tidak menyala sendiri
 #   /usr/share/applications, icons, doc
 set -euo pipefail
 umask 022
 cd "$(dirname "$0")/.."
 
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-0.2.0}"
 ARCH="${ARCH:-amd64}"
 MAINTAINER="${MAINTAINER:-kcgdesk <noreply@localhost>}"
 
@@ -25,7 +26,7 @@ case "$ARCH" in
   *) echo "ARCH harus amd64 atau arm64 (dapat: $ARCH)" >&2; exit 1 ;;
 esac
 if ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]]; then
-  echo "VERSION harus angka, mis. 0.1.0 (dapat: $VERSION)" >&2
+  echo "VERSION harus angka, mis. 0.2.0 (dapat: $VERSION)" >&2
   exit 1
 fi
 
@@ -47,6 +48,7 @@ install -m 644 linux/copyright "$PKG/usr/share/doc/kcgdesk/copyright"
 # Kamera virtual (lihat linux/siapkan-kamera.sh); modulnya sudah ikut di kernel Ubuntu.
 install -D -m 755 linux/siapkan-kamera.sh "$PKG/usr/lib/kcgdesk/siapkan-kamera.sh"
 sh linux/siapkan-kamera.sh tulis "$PKG/usr/lib"
+install -D -m 644 -t "$PKG/usr/share/gnome-shell/extensions/slider-mic@kcgdesk" linux/slider-mic@kcgdesk/*
 cat >"$PKG/DEBIAN/postinst" <<'EOF2'
 #!/bin/sh
 set -e

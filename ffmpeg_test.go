@@ -201,12 +201,16 @@ func (f *fakeDesk) KeyboardKeycode(int32, bool) error        { return nil }
 func (f *fakeDesk) TypeRune(rune) error                      { return nil }
 
 func loopbackAPI() *webrtc.API {
-	se := webrtc.SettingEngine{}
-	se.SetIncludeLoopbackCandidate(true)
-	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
-	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
-	se.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
-	return webrtc.NewAPI(webrtc.WithSettingEngine(se))
+	api, _, err := newWebRTCAPI(false, func(se *webrtc.SettingEngine) {
+		se.SetIncludeLoopbackCandidate(true)
+		se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+		se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
+		se.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
+	})
+	if err != nil {
+		panic(err)
+	}
+	return api
 }
 
 // Ujung ke ujung: klien WebRTC (seperti browser) tersambung ke server

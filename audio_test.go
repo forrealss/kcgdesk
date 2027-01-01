@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -241,63 +242,179 @@ func TestMonoMic(t *testing.T) {
 	}
 }
 
+// fakeHolder: backend yang juga mencatat kapan mic virtual ditandai dipakai.
+type fakeHolder struct {
+	fakeAudio
+	holds, held atomic.Int32
+}
+
+func (f *fakeHolder) KeepMic() bool { return true }
+
+func (f *fakeHolder) HoldMic() (func(), error) {
+	f.holds.Add(1)
+	f.held.Add(1)
+	return func() { f.held.Add(-1) }, nil
+}
+
+// micTalk mengirim paket mic setiap 20 ms, seperti HP, sampai n paket.
+func micTalk(m *micRouter, id string, ssrc uint32, seq uint16, ts uint32, n int) {
+	for i := range n {
+		p := &rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: 109, SequenceNumber: seq + uint16(i),
+			Timestamp: ts + uint32(i*960), SSRC: ssrc}, Payload: opusPacket(int(ssrc)*1000 + i)}
+		_ = p.SetExtension(1, []byte{0x30})
+		m.Write(id, p, 30)
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// micHeard: nomor paket (lihat micTalk) yang sampai di mic virtual, tanpa pengisi.
+func micHeard(pkts []*rtp.Packet) (nums []int) {
+	for _, p := range pkts {
+		if len(p.Payload) > 1 {
+			nums = append(nums, int(p.Payload[1])<<8|int(p.Payload[2]))
+		}
+	}
+	return nums
+}
+
 func TestMicRouterRewritesAndSwitches(t *testing.T) {
 	b := &fakeAudio{}
 	m := newMicRouter(b)
 	defer m.Stop()
-	pkt := func(ssrc uint32, seq uint16, ts uint32) *rtp.Packet {
-		p := &rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: 109, SequenceNumber: seq, Timestamp: ts, SSRC: ssrc},
-			Payload: []byte{1, 2, 3}}
-		_ = p.SetExtension(1, []byte{0x30})
-		return p
-	}
 
-	m.Write("a", pkt(111, 1, 1)) // Mic belum nyala: diabaikan
+	micTalk(m, "a", 11, 1, 1, 1) // Mic belum nyala: diabaikan
 	if b.mic(0) != nil {
 		t.Fatal("mic virtual dibuat sebelum Mic dinyalakan")
 	}
 	if prev, err := m.Set("a", true); err != nil || prev != "" {
 		t.Fatalf("Set a: %q %v", prev, err)
 	}
-	m.Write("a", pkt(111, 500, 10000))
-	pad := pkt(111, 501, 10000)
-	pad.Payload = nil // padding Chrome: tanpa suara, harus dibuang
-	m.Write("a", pad)
-	m.Write("a", pkt(111, 502, 10960))
-	m.Write("b", pkt(222, 9, 9)) // bukan viewer yang didengar
+	micTalk(m, "a", 11, 500, 10000, 10)
+	// padding Chrome: tanpa suara, harus dibuang
+	m.Write("a", &rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: 510, Timestamp: 10000, SSRC: 11}}, -1)
+	micTalk(m, "b", 22, 9, 9, 1) // bukan viewer yang didengar
+	time.Sleep(80 * time.Millisecond)
 	if prev, _ := m.Set("b", true); prev != "a" {
 		t.Fatalf("viewer yang digantikan = %q, mau a", prev)
 	}
-	time.Sleep(30 * time.Millisecond)
-	m.Write("b", pkt(222, 7, 999))
-	m.Write("a", pkt(111, 503, 11920)) // a sudah digantikan
+	micTalk(m, "a", 11, 511, 11920, 1) // a sudah digantikan
+	micTalk(m, "b", 22, 7, 999, 10)
 	if m.Active() != "b" {
 		t.Fatalf("Active = %q", m.Active())
 	}
+	time.Sleep(80 * time.Millisecond)
 	_, _ = m.Set("b", false)
-	m.Write("b", pkt(222, 8, 1959))
-	if m.Active() != "" {
-		t.Fatalf("Active setelah mati = %q", m.Active())
+	sent := len(b.mic(0).packets())
+	micTalk(m, "b", 22, 17, 10599, 3)
+	if m.Active() != "" || len(b.mic(0).packets()) != sent {
+		t.Fatalf("setelah Mic dimatikan: active=%q, %d paket lagi", m.Active(), len(b.mic(0).packets())-sent)
 	}
 
 	got := b.mic(0).packets()
-	if len(got) != 3 {
-		t.Fatalf("%d paket sampai di mic virtual, mau 3", len(got))
+	var want []int
+	for i := range 10 {
+		want = append(want, 11000+i)
+	}
+	for i := range 10 {
+		want = append(want, 22000+i)
+	}
+	if h := micHeard(got); !reflect.DeepEqual(h, want) {
+		t.Errorf("yang sampai di mic virtual: %v", h)
 	}
 	for i, p := range got {
 		if p.SSRC != micSSRC || p.PayloadType != opusPayloadType || p.Extension || len(p.Extensions) != 0 {
 			t.Errorf("paket %d: ssrc=%x pt=%d ext=%v", i, p.SSRC, p.PayloadType, p.Extension)
 		}
-		if p.SequenceNumber != uint16(500+i) {
-			t.Errorf("paket %d: seq=%d, mau %d", i, p.SequenceNumber, 500+i)
+		if i == 0 {
+			continue
 		}
-	}
-	// Sumber baru: timestamp lanjut maju sesuai jeda (>= 30 ms = 1440 tick).
-	if d := got[2].Timestamp - got[1].Timestamp; d < 1440 || d > 48000 {
-		t.Errorf("lompatan timestamp antar-sumber = %d", d)
+		// Bersambung, juga saat sumbernya berganti (dengan jeda sesuai waktu yang berlalu).
+		if d := p.SequenceNumber - got[i-1].SequenceNumber; d != 1 {
+			t.Errorf("paket %d: nomor urut melompat %d", i, d)
+		}
+		if d := p.Timestamp - got[i-1].Timestamp; d < 960 || d > 9600 {
+			t.Errorf("paket %d: timestamp melompat %d", i, d)
+		}
 	}
 	if b.mic(0).closed() {
 		t.Error("mic virtual ditutup saat Mic dimatikan; harus tetap ada")
+	}
+}
+
+// Slider mic di komputer: ada selama Mic HP nyala, tidak hilang selama HP sambung
+// ulang, dan hilang begitu Mic dimatikan.
+func TestMicRouterHold(t *testing.T) {
+	b := &fakeHolder{}
+	m := newMicRouter(b)
+	m.linger = 150 * time.Millisecond
+	m.Keep()
+	if b.mic(0) == nil || b.held.Load() != 0 {
+		t.Fatal("mic virtual harus ada sejak awal, tapi belum ditandai dipakai")
+	}
+	_, _ = m.Set("a", true)
+	_, _ = m.Set("a", true)
+	m.Drop("a")
+	time.Sleep(50 * time.Millisecond)
+	_, _ = m.Set("b", true) // HP yang sama, sambungan baru
+	time.Sleep(250 * time.Millisecond)
+	if b.holds.Load() != 1 || b.held.Load() != 1 {
+		t.Fatalf("sambung ulang: ditandai %d kali, sekarang %d", b.holds.Load(), b.held.Load())
+	}
+	m.Drop("a") // sambungan lama baru ketahuan putus: tidak berpengaruh
+	if m.Active() != "b" {
+		t.Fatalf("Active = %q", m.Active())
+	}
+	m.Drop("b")
+	eventually(t, "tanda dilepas setelah HP lama pergi", func() bool { return b.held.Load() == 0 })
+	_, _ = m.Set("c", true)
+	_, _ = m.Set("c", false)
+	if b.held.Load() != 0 {
+		t.Error("masih ditandai dipakai padahal Mic sudah dimatikan")
+	}
+	_, _ = m.Set("c", true)
+	m.Stop()
+	if b.held.Load() != 0 || !b.mic(0).closed() {
+		t.Error("masih ada yang tertinggal setelah agent berhenti")
+	}
+}
+
+// Mic virtual yang berhenti sendiri (mis. PipeWire dimulai ulang) dinyalakan lagi
+// dan suaranya lanjut, tanpa HP perlu berbuat apa pun.
+func TestMicRouterRevives(t *testing.T) {
+	b := &fakeHolder{}
+	m := newMicRouter(b)
+	m.retry = 20 * time.Millisecond
+	defer m.Stop()
+	lost := make(chan string, 1)
+	m.onLost = func(id, msg string) { lost <- id + ": " + msg }
+	m.Keep()
+	_, _ = m.Set("a", true)
+	go micTalk(m, "a", 11, 0, 0, 40)
+	time.Sleep(100 * time.Millisecond)
+	b.mic(0).fail("PipeWire berhenti")
+	eventually(t, "mic virtual baru", func() bool { return b.mic(1) != nil })
+	eventually(t, "suaranya lanjut", func() bool { return len(micHeard(b.mic(1).packets())) > 3 })
+	eventually(t, "ditandai dipakai lagi", func() bool { return b.held.Load() == 1 })
+	if m.Active() != "a" || len(lost) != 0 {
+		t.Fatalf("Mic HP ikut mati: active=%q", m.Active())
+	}
+
+	// Terus-menerus gagal: HP dikabari, dan mic virtualnya tetap dicoba.
+	for i := 1; ; i++ {
+		eventually(t, "dicoba lagi", func() bool { return b.mic(i) != nil })
+		b.mic(i).fail("rusak")
+		select {
+		case msg := <-lost:
+			if msg != "a: Mic gagal: rusak" || m.Active() != "" {
+				t.Fatalf("kabar %q, active %q", msg, m.Active())
+			}
+			eventually(t, "tetap dicoba", func() bool { return b.mic(i+1) != nil })
+			return
+		case <-time.After(20 * time.Millisecond):
+		}
+		if i > 8 {
+			t.Fatal("HP tidak pernah dikabari")
+		}
 	}
 }
 
@@ -482,8 +599,9 @@ func TestViewerAudioMicEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	micTrack := opusTrack(t, "mic", "hp")
-	if _, err := client.AddTransceiverFromTrack(micTrack,
-		webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionSendrecv}); err != nil {
+	micSend, err := client.AddTransceiverFromTrack(micTrack,
+		webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionSendrecv})
+	if err != nil {
 		t.Fatal(err)
 	}
 	audioIn := make(chan struct{}, 1)
@@ -564,10 +682,21 @@ func TestViewerAudioMicEndToEnd(t *testing.T) {
 	// Mic nyala: paket dari klien sampai ke mic virtual dengan SSRC tetap.
 	_ = dc.SendText(`{"t":"mic","on":true}`)
 	waitMsg(`{"t":"mic","on":true}`)
+	var level uint8 // nomor ekstensi "kerasnya suara" hasil negosiasi
+	for _, h := range micSend.Sender().GetParameters().HeaderExtensions {
+		if h.URI == audioLevelURI {
+			level = uint8(h.ID)
+		}
+	}
+	if level == 0 {
+		t.Fatal("kerasnya suara tidak ikut dinegosiasikan")
+	}
 	go func() {
 		for i := 0; i < 100; i++ {
-			_ = micTrack.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: uint16(i), Timestamp: uint32(i * 960)},
-				Payload: []byte{0xf8, 0xff, 0xfe}})
+			p := &rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: uint16(i), Timestamp: uint32(i * 960)},
+				Payload: []byte{0xf8, 0xff, 0xfe}}
+			_ = p.SetExtension(level, []byte{0x80 | 25})
+			_ = micTrack.WriteRTP(p)
 			time.Sleep(20 * time.Millisecond)
 		}
 	}()
@@ -582,6 +711,12 @@ func TestViewerAudioMicEndToEnd(t *testing.T) {
 	if _, mic := av(); !mic {
 		t.Error("status: mic belum tercatat nyala")
 	}
+	eventually(t, "kerasnya suara terbaca", func() bool {
+		s.mic.mu.Lock()
+		defer s.mic.mu.Unlock()
+		st := s.mic.buf.stat
+		return st.spoken > 0 && st.level/st.spoken == 25
+	})
 
 	// Suara mati: proses penangkap berhenti.
 	_ = dc.SendText(`{"t":"audio","on":false}`)

@@ -531,15 +531,18 @@ function stereoOpus(sdp) {
   return sdp.replace(fmtp, (line) => (/[ ;]stereo=/.test(line) ? line : line + ";stereo=1"));
 }
 
-// Mic HP saat memakai kuota: berhenti mengirim selama hening (DTX) dan 24 kbps saat
-// bicara. Setiap paket suara membawa pembungkus yang lebih besar daripada isinya,
-// jadi yang paling menghemat adalah tidak mengirimnya. Diatur lewat answer,
-// karena itulah yang dipatuhi browser untuk suara yang dikirimnya.
+// Mic HP saat memakai kuota: 24 kbps, dan satu paket tiap 60 ms (biasanya 20 ms).
+// Setiap paket suara membawa pembungkus yang lebih besar daripada isinya, jadi yang
+// paling menghemat adalah mengirimnya lebih jarang; di sinyal lemah, kiriman yang
+// kecil juga lebih jarang tertahan. Selama benar-benar hening tidak ada yang dikirim
+// (DTX). Diatur lewat answer, karena itulah yang dipatuhi browser untuk suara yang
+// dikirimnya.
 function liteMic(sdp) {
   const m = sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i);
   if (!m) return sdp;
   const lite = "usedtx=1;maxaveragebitrate=24000", fmtp = new RegExp("a=fmtp:" + m[1] + " [^\\r\\n]*");
-  return fmtp.test(sdp) ? sdp.replace(fmtp, (line) => line + ";" + lite) : sdp.replace(m[0], m[0] + "\r\na=fmtp:" + m[1] + " " + lite);
+  sdp = sdp.replace(m[0], m[0] + "\r\na=ptime:60" + (fmtp.test(sdp) ? "" : "\r\na=fmtp:" + m[1] + " " + lite));
+  return sdp.replace(fmtp, (line) => (line.includes(lite) ? line : line + ";" + lite));
 }
 
 function buildHttps(body, why) {

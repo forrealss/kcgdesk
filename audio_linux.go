@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"syscall"
 )
@@ -84,9 +85,17 @@ func pipewireRTPOpus() bool {
 	return major >= 1
 }
 
+// captureClass: jenis stream penangkap suara. Dengan "Stream/Input/Audio" biasa,
+// GNOME menganggapnya aplikasi yang memakai mic: ikon dan slider mic muncul
+// setiap Suara dinyalakan, lalu hilang saat dimatikan, padahal tidak ada mic yang
+// dipakai. Yang berakhiran /Internal tidak ditampilkan ke GNOME.
+const captureClass = "Stream/Input/Audio/Internal"
+
 // gstCaptureArgs: suara laptop -> Opus RTP berbingkai RFC 4571 ke fd 3.
 // Caps stereo tepat setelah pipewiresrc, supaya stream PipeWire-nya stereo
-// (tanpa itu PipeWire memberi mono).
+// (tanpa itu PipeWire memberi mono). dont-reconnect=false: ikut pindah kalau
+// speaker default berganti (mis. headset Bluetooth tersambung); bawaan
+// pipewiresrc tetap di speaker lama, jadi HP hanya mendengar hening.
 //
 // lite: mono 32 kbps, 60 ms per paket. Setiap paket membawa ±120 byte tambahan
 // (RTP, SRTP, dan Tailscale), jadi paket 20 ms menghabiskan 48 kbps hanya untuk
@@ -97,7 +106,7 @@ func gstCaptureArgs(lite bool) []string {
 		channels, bitrate, frame = 1, 32000, 60
 	}
 	return []string{"-q",
-		"pipewiresrc", `stream-properties="props,stream.capture.sink=true,node.name=kcgdesk-audio,node.description=\"kcgdesk: suara ke HP\""`,
+		"pipewiresrc", `stream-properties="props,media.class=` + captureClass + `,stream.capture.sink=true,node.dont-reconnect=false,node.name=kcgdesk-audio,node.description=\"kcgdesk: suara ke HP\""`,
 		"!", "audio/x-raw,channels=2,rate=48000",
 		"!", "audioconvert", "!", "audioresample",
 		"!", fmt.Sprintf("audio/x-raw,rate=48000,channels=%d", channels),
@@ -160,6 +169,33 @@ func (g *gstAudio) StartMic() (micSink, error) {
 	}
 	return nil, errNoAudio
 }
+
+// KeepMic: module-rtp-source tidur selama tidak ada yang merekam. Pipeline
+// GStreamer cadangannya bekerja terus, jadi baru dinyalakan kalau diperlukan.
+func (g *gstAudio) KeepMic() bool { return g.pwMic }
+
+// HoldMic merekam mic virtual ke /dev/null selama Mic HP nyala.
+//
+// GNOME menampilkan slider mic (di bawah slider volume) dan ikon mic hanya selama
+// ada aplikasi yang merekam. Tanpa ini slidernya hilang-muncul mengikuti
+// aplikasinya, dan mic HP yang sedang nyala tidak terlihat di laptop.
+//
+// dont-fallback dan linger: kalau mic virtualnya belum atau sudah tidak ada, yang
+// ini menunggu; tanpa itu WirePlumber memberinya mic bawaan laptop.
+func (g *gstAudio) HoldMic() (func(), error) {
+	cmd := exec.Command("pw-record", holdMicArgs...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	return func() { _ = cmd.Process.Kill(); <-done }, nil
+}
+
+var holdMicArgs = []string{"--target", "kcgdesk-mic", "--raw", "--rate", "48000", "--channels", "1", "--latency", "1024",
+	"--properties", `{ node.name = kcgdesk-mic-on, node.description = "kcgdesk: Mic HP nyala", application.name = kcgdesk,` +
+		` node.dont-fallback = true, node.dont-move = true, node.linger = true }`, "-"}
 
 // pwMicConf: konfigurasi proses "pipewire -c" (klien, bukan daemon kedua)
 // yang memuat module-rtp-source sebagai mic virtual. Paket diterima di
@@ -239,12 +275,18 @@ func startPipeWireMic() (micSink, error) {
 		conn.Close()
 		return nil, err
 	}
+	cmd := exec.Command("pipewire", "-c", conf)
 	// igmp: selama mic diam, module mencoba bergabung ulang ke grup multicast
 	// setiap 35 detik (padahal alamatnya unicast) dan gagal; tidak berguna.
-	// underrun: di data seluler HP berhenti mengirim selama hening (liteMic di
-	// web/index.html), dan setiap hening dilaporkan sebagai kehabisan suara.
-	lines := &logLines{prefix: "mic: ", skip: []string{"igmp", "underrun"}}
-	cmd := exec.Command("pipewire", "-c", conf)
+	// underrun: wajar setiap Mic dimatikan. Selama nyala tidak terjadi, karena
+	// micPacer selalu memberi sesuatu; suara yang telat ada di ringkasannya.
+	lines := &logLines{prefix: "mic: ", skip: []string{"igmp", "underrun"}, seen: func(line string) {
+		// PipeWire dimulai ulang: mic virtualnya sudah hilang, tapi proses ini
+		// tetap jalan. Dihentikan, supaya micRouter menyalakannya lagi.
+		if strings.Contains(line, "on_core_error()") {
+			_ = cmd.Process.Kill()
+		}
+	}}
 	cmd.Env = append(os.Environ(), "PIPEWIRE_LOG_SYSTEMD=false") // kalau tidak, juga menulis langsung ke journal tanpa disaring
 	cmd.Stdout = lines
 	cmd.Stderr = lines

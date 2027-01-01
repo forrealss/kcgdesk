@@ -54,6 +54,16 @@ type micSink interface {
 	Err() string           // penyebab berhenti, kalau ada
 }
 
+// micHolder: backend yang mic virtualnya bisa selalu ada (audio_linux.go).
+type micHolder interface {
+	// KeepMic: mic virtual boleh menyala terus, karena selama tidak ada
+	// aplikasi yang merekamnya tidak ada yang bekerja.
+	KeepMic() bool
+	// HoldMic menandai mic virtual sedang dipakai, supaya komputernya
+	// menampilkan slider dan ikon mic selama Mic HP nyala.
+	HoldMic() (stop func(), err error)
+}
+
 // noAudio: komputer tanpa fitur suara dan mic.
 type noAudio struct{}
 
@@ -318,29 +328,75 @@ func (a *audioCapturer) failedLocked(gen int, got bool, err error) {
 
 // ---------- mic HP -> mic virtual komputer ----------
 
-// micRouter meneruskan suara mic dari satu viewer ke mic virtual. Proses mic
-// virtual dinyalakan saat Mic pertama kali dinyalakan, lalu dibiarkan jalan
-// (berisi hening) sampai agent berhenti: kalau perangkatnya hilang setiap Mic
+const (
+	// micLinger: selama ini setelah HP terputus, micnya masih dianggap dipakai,
+	// supaya slider mic di komputer tidak hilang-muncul setiap HP sambung ulang.
+	micLinger = 30 * time.Second
+	// Mic virtual yang berhenti sendiri dinyalakan lagi setelah micRetry, lalu
+	// 2x, 4x, ... sampai micRetryMax. Hitungannya kembali ke awal kalau mic
+	// virtualnya sempat bertahan semenit.
+	micRetry    = 300 * time.Millisecond
+	micRetryMax = 5 * time.Minute
+)
+
+// micRouter meneruskan suara mic dari satu viewer ke mic virtual.
+//
+// Mic virtualnya ada sejak agent jalan (Keep) sampai berhenti, berisi hening
+// selama tidak ada HP yang mengirim. Kalau perangkatnya hilang setiap Mic
 // dimatikan atau HP terputus, aplikasi di komputer (mis. Meet) akan pindah
-// sendiri ke mic bawaan komputer, padahal pengguna mengira mic-nya mati.
+// sendiri ke mic bawaan komputer, padahal pengguna mengira mic-nya mati; dan
+// aplikasi yang dibuka sebelum Mic dinyalakan tidak menemukan mic pilihannya.
 type micRouter struct {
 	backend audioBackend
-	// onLost: mic virtual berhenti sendiri; Mic viewer ini dimatikan.
+	linger  time.Duration
+	retry   time.Duration
+	// onLost: mic virtual tidak bisa dinyalakan lagi; Mic viewer ini dimatikan.
 	onLost func(id string, msg string)
 
 	mu      sync.Mutex
+	keep    bool // mic virtual harus selalu ada
 	sink    micSink
-	active  string // id viewer yang mic-nya didengar ("" = tidak ada)
+	since   time.Time     // kapan sink dinyalakan
+	delay   time.Duration // jeda sebelum mencoba lagi
+	active  string        // id viewer yang mic-nya didengar ("" = tidak ada)
+	stopped bool
+
+	// Suara dari HP, disangga supaya keluarnya teratur (micpacer.go).
+	buf     micPacer
 	src     uint32 // SSRC sumber yang sedang diteruskan
 	haveSrc bool
-	seqOff  uint16
-	tsOff   uint32
-	stopped bool
-	splice  rtpSplice
+	gen     int // naik setiap sumbernya berganti atau berhenti; pump lama berakhir
+	pumping bool
+
+	// Paket yang keluar ke mic virtual: nomor urut dan timestamp-nya selalu
+	// bersambung, apa pun sumbernya.
+	seq uint16
+	ts  uint32
+	end time.Time // kapan suara terakhir habis
+
+	// hold menandai mic virtual sedang dipakai (lihat micHolder).
+	hold  func()
+	timer *time.Timer
 }
 
 func newMicRouter(b audioBackend) *micRouter {
-	return &micRouter{backend: b, splice: rtpSplice{clock: 48000}}
+	return &micRouter{backend: b, linger: micLinger, retry: micRetry}
+}
+
+// Keep menyalakan mic virtual sekarang, dan menjaganya selalu ada. Kalau
+// backend-nya tidak cocok untuk itu, mic virtualnya baru ada saat Mic pertama kali
+// dinyalakan.
+func (m *micRouter) Keep() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	h, ok := m.backend.(micHolder)
+	m.keep = ok && h.KeepMic()
+	if m.keep && m.sink == nil && !m.stopped {
+		if err := m.startLocked(); err != nil {
+			log.Printf("mic: %v", err)
+			m.reviveLater()
+		}
+	}
 }
 
 // Set menyalakan/mematikan Mic untuk satu viewer. Kalau mic sedang dipakai
@@ -354,24 +410,76 @@ func (m *micRouter) Set(id string, on bool) (prev string, err error) {
 	if !on {
 		if m.active == id {
 			m.active = ""
+			m.resetLocked()
+			m.releaseLocked()
 		}
 		return "", nil
 	}
 	if m.sink == nil {
-		sink, err := m.backend.StartMic()
-		if err != nil {
+		if err := m.startLocked(); err != nil {
 			return "", err
 		}
-		m.sink = sink
-		log.Println(`mic: mic virtual "Mic HP (kcgdesk)" siap`)
-		go m.watch(sink)
 	}
 	if m.active != id {
 		prev = m.active
 		m.active = id
-		m.haveSrc = false // offset dihitung ulang dari paket pertama sumber ini
+		m.resetLocked()
 	}
+	m.holdLocked()
 	return prev, nil
+}
+
+// Drop: viewer id terputus. Kalau ia segera kembali, slider mic di komputer tidak
+// sempat hilang.
+func (m *micRouter) Drop(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active != id || id == "" {
+		return
+	}
+	m.active = ""
+	m.resetLocked()
+	if m.hold == nil || m.timer != nil {
+		return
+	}
+	var t *time.Timer
+	t = time.AfterFunc(m.linger, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.timer == t {
+			m.releaseLocked()
+		}
+	})
+	m.timer = t
+}
+
+// holdLocked menandai mic virtual sedang dipakai.
+func (m *micRouter) holdLocked() {
+	if m.timer != nil {
+		m.timer.Stop()
+		m.timer = nil
+	}
+	h, ok := m.backend.(micHolder)
+	if !ok || m.hold != nil || m.sink == nil {
+		return
+	}
+	stop, err := h.HoldMic()
+	if err != nil {
+		log.Printf("mic: tidak bisa ditandai sedang dipakai: %v", err)
+		return
+	}
+	m.hold = stop
+}
+
+func (m *micRouter) releaseLocked() {
+	if m.timer != nil {
+		m.timer.Stop()
+		m.timer = nil
+	}
+	if m.hold != nil {
+		m.hold()
+		m.hold = nil
+	}
 }
 
 // Active: id viewer yang mic-nya sedang didengar.
@@ -381,57 +489,143 @@ func (m *micRouter) Active() string {
 	return m.active
 }
 
+func (m *micRouter) startLocked() error {
+	sink, err := m.backend.StartMic()
+	if err != nil {
+		return err
+	}
+	m.sink, m.since = sink, time.Now()
+	log.Println(`mic: mic virtual "Mic HP (kcgdesk)" siap`)
+	go m.watch(sink)
+	return nil
+}
+
+// watch menunggu mic virtual berakhir. Kalau berhenti sendiri (mis. PipeWire
+// dimulai ulang), mic virtualnya dinyalakan lagi dan suaranya lanjut.
 func (m *micRouter) watch(sink micSink) {
 	<-sink.Done()
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.sink != sink || m.stopped {
-		m.mu.Unlock()
 		return
 	}
-	m.sink = nil
-	id := m.active
-	m.active = ""
-	m.mu.Unlock()
 	msg := sink.Err()
 	if msg == "" {
 		msg = "proses mic virtual berhenti"
 	}
 	log.Printf("mic: mic virtual berhenti (%s)", msg)
+	m.sink = nil
+	m.stopPumpLocked()
+	if m.hold != nil { // ikut berakhir bersama mic virtualnya
+		m.hold()
+		m.hold = nil
+	}
+	if time.Since(m.since) > time.Minute {
+		m.delay = 0
+	}
+	if m.delay >= 4*m.retry { // sudah berkali-kali: HP dikabari, lalu tetap dicoba pelan-pelan
+		m.lostLocked(msg)
+	}
+	m.reviveLater()
+}
+
+func (m *micRouter) lostLocked(msg string) {
+	id := m.active
+	m.active = ""
+	m.resetLocked()
+	m.releaseLocked()
 	if id != "" && m.onLost != nil {
-		m.onLost(id, "Mic gagal: "+msg)
+		go m.onLost(id, "Mic gagal: "+msg)
 	}
 }
 
-// Write meneruskan satu paket mic dari viewer id (diabaikan kalau bukan
-// viewer yang sedang didengar).
-func (m *micRouter) Write(id string, p *rtp.Packet) {
+// reviveLater menyalakan lagi mic virtual setelah jeda yang makin panjang.
+func (m *micRouter) reviveLater() {
+	m.delay = min(max(2*m.delay, m.retry), micRetryMax)
+	time.AfterFunc(m.delay, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.sink != nil || m.stopped || (!m.keep && m.active == "") {
+			return
+		}
+		if err := m.startLocked(); err != nil {
+			log.Printf("mic: %v", err)
+			m.lostLocked(err.Error())
+			m.reviveLater()
+			return
+		}
+		if m.active != "" {
+			m.holdLocked()
+		}
+	})
+}
+
+// Write menerima satu paket mic dari viewer id (diabaikan kalau bukan viewer
+// yang sedang didengar). level: kerasnya suara di paket itu, dalam dB di bawah
+// maksimum; -1 = tidak diketahui.
+func (m *micRouter) Write(id string, p *rtp.Packet, level int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if id != m.active || m.sink == nil {
 		return
 	}
 	if !m.haveSrc || p.SSRC != m.src {
+		m.resetLocked()
 		m.src, m.haveSrc = p.SSRC, true
-		m.seqOff, m.tsOff = m.splice.begin(p)
 	}
-	if len(p.Payload) == 0 {
-		// Paket padding tanpa suara (Chrome memakainya untuk mengukur
-		// bandwidth, karena audio ikut transport-cc). Dibuang, dan nomor urut
-		// sesudahnya digeser supaya penerima tidak mengira ada paket hilang
-		// (penerima jadi bingung dan suara putus sesaat).
-		m.seqOff--
-		return
+	m.buf.stat.got(p.SequenceNumber, p.MarshalSize()+wrap)
+	// Chrome juga mengirim paket padding tanpa suara, untuk mengukur bandwidth
+	// (audio ikut transport-cc); push mengabaikannya.
+	m.buf.push(time.Now(), p.Timestamp, level, p.Payload)
+	if m.buf.started && !m.pumping {
+		m.pumping = true
+		if gap := time.Since(m.end); !m.end.IsZero() && gap > 0 {
+			m.ts += uint32(gap.Seconds() * micRate)
+		}
+		go m.pump(m.gen)
 	}
-	p.SSRC = micSSRC
-	p.PayloadType = opusPayloadType
-	p.SequenceNumber += m.seqOff
-	p.Timestamp += m.tsOff
-	p.Extension, p.Extensions = false, nil // ekstensi WebRTC tidak dibutuhkan penerima
-	p.Padding, p.Header.PaddingSize = false, 0
-	m.splice.note(p)
-	if b, err := p.Marshal(); err == nil {
-		_ = m.sink.Write(b)
+}
+
+// pump memberi suara ke mic virtual tepat waktu, sampai sumbernya berganti atau
+// Mic dimatikan.
+func (m *micRouter) pump(gen int) {
+	next := time.Now()
+	for {
+		m.mu.Lock()
+		if m.gen != gen || m.sink == nil {
+			m.mu.Unlock()
+			return
+		}
+		data, n := m.buf.pop(next)
+		p := rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: opusPayloadType, SequenceNumber: m.seq,
+			Timestamp: m.ts, SSRC: micSSRC}, Payload: data}
+		m.seq++
+		m.ts += uint32(n)
+		next = next.Add(samples(n))
+		m.end = next
+		if b, err := p.Marshal(); err == nil {
+			_ = m.sink.Write(b)
+		}
+		m.mu.Unlock()
+		if time.Since(next) > 100*time.Millisecond { // komputer sempat tidur, atau sangat sibuk
+			next = time.Now()
+		}
+		time.Sleep(time.Until(next))
 	}
+}
+
+func (m *micRouter) stopPumpLocked() {
+	m.gen++
+	m.pumping = false
+}
+
+// resetLocked: sumbernya berganti atau berhenti. Ringkasannya dicatat ke log.
+func (m *micRouter) resetLocked() {
+	m.stopPumpLocked()
+	if m.buf.stat.packets > 0 {
+		log.Printf("mic: %v", m.buf.stat)
+	}
+	m.buf, m.haveSrc = micPacer{stat: micStat{since: time.Now()}}, false
 }
 
 func (m *micRouter) Stop() {
@@ -439,6 +633,8 @@ func (m *micRouter) Stop() {
 	defer m.mu.Unlock()
 	m.stopped = true
 	m.active = ""
+	m.resetLocked()
+	m.releaseLocked()
 	if m.sink != nil {
 		m.sink.Close()
 		m.sink = nil
@@ -523,7 +719,7 @@ func (s *server) dropAV(id string) {
 		_ = s.acap.Set(id, false, false)
 	}
 	if s.mic != nil {
-		_, _ = s.mic.Set(id, false)
+		s.mic.Drop(id)
 	}
 	s.avChanged()
 }
@@ -574,6 +770,28 @@ func monoMic(sdp string) string {
 		out = append(out, l)
 	}
 	return strings.Join(out, "\r\n")
+}
+
+const audioLevelURI = "urn:ietf:params:rtp-hdrext:ssrc-audio-level"
+
+// audioLevel membaca kerasnya suara dari paket yang datang lewat r (RFC 6464):
+// dalam dB di bawah maksimum, atau -1 kalau browsernya tidak menyertakannya.
+func audioLevel(r *webrtc.RTPReceiver) func(*rtp.Packet) int {
+	var id uint8
+	for _, h := range r.GetParameters().HeaderExtensions {
+		if h.URI == audioLevelURI {
+			id = uint8(h.ID)
+		}
+	}
+	return func(p *rtp.Packet) int {
+		if id == 0 {
+			return -1
+		}
+		if x := p.GetExtension(id); len(x) > 0 {
+			return int(x[0] & 0x7f)
+		}
+		return -1
+	}
 }
 
 // drainRTCP membaca RTCP (NACK, laporan) dari RTPSender/RTPReceiver; harus

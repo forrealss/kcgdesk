@@ -8,12 +8,12 @@ Remote desktop sederhana untuk **Ubuntu GNOME di Wayland** dan **Windows 10/11**
 
 ## Download
 
-Versi terbaru: **0.1.0**. Klik nama file untuk mengunduh; semua versi ada di halaman [Releases](../../releases).
+Versi terbaru: **0.2.0**. Klik nama file untuk mengunduh; semua versi ada di halaman [Releases](../../releases).
 
 | Untuk | File | Detail |
 |---|---|---|
-| Ubuntu (GNOME, Wayland), 64-bit | [`kcgdesk_0.1.0_amd64.deb`](../../releases/download/v0.1.0/kcgdesk_0.1.0_amd64.deb) | [Paket .deb](#pasang-di-ubuntu-paket-deb) |
-| Windows 10/11, 64-bit | [`kcgdesk-setup-0.1.0.exe`](../../releases/download/v0.1.0/kcgdesk-setup-0.1.0.exe) | [Versi Windows](#versi-windows) |
+| Ubuntu (GNOME, Wayland), 64-bit | [`kcgdesk_0.2.0_amd64.deb`](../../releases/download/v0.2.0/kcgdesk_0.2.0_amd64.deb) | [Paket .deb](#pasang-di-ubuntu-paket-deb) |
+| Windows 10/11, 64-bit | [`kcgdesk-setup-0.2.0.exe`](../../releases/download/v0.2.0/kcgdesk-setup-0.2.0.exe) | [Versi Windows](#versi-windows) |
 
 Langkah dari pasang sampai bisa dipakai dari HP ada di [Cara setup](#cara-setup). Kalau repositori ini privat, halaman Releases hanya bisa dibuka akun GitHub yang punya akses ke repositori.
 
@@ -38,10 +38,10 @@ Unduh file untuk sistemmu di bagian [Download](#download).
 - **Ubuntu**: dependensinya (GStreamer, portal GNOME, GTK4/libadwaita, PipeWire) ikut terpasang.
 
   ```bash
-  sudo apt install ./kcgdesk_0.1.0_amd64.deb
+  sudo apt install ./kcgdesk_0.2.0_amd64.deb
   ```
 
-- **Windows**: jalankan `kcgdesk-setup-0.1.0.exe`. Installer belum bertanda tangan digital, jadi SmartScreen bisa menampilkan *"Windows protected your PC"*: klik **More info → Run anyway**, lalu izinkan akses admin.
+- **Windows**: jalankan `kcgdesk-setup-0.2.0.exe`. Installer belum bertanda tangan digital, jadi SmartScreen bisa menampilkan *"Windows protected your PC"*: klik **More info → Run anyway**, lalu izinkan akses admin.
 
 ### 3. Atur password dan nyalakan
 
@@ -151,24 +151,24 @@ systemctl --user daemon-reload
 ### Build paket .deb
 
 ```bash
-VERSION=0.1.0 linux/build-deb.sh
+VERSION=0.2.0 linux/build-deb.sh
 ```
 
-Hasilnya `dist/kcgdesk_0.1.0_amd64.deb` (pakai `ARCH=arm64` untuk laptop ARM). Cukup `go` dan `dpkg-deb`, tanpa sudo.
+Hasilnya `dist/kcgdesk_0.2.0_amd64.deb` (pakai `ARCH=arm64` untuk laptop ARM). Cukup `go` dan `dpkg-deb`, tanpa sudo.
 
 ### Menerbitkan rilis
 
 Ganti dulu nomor versi lama di README ini dengan yang baru lalu commit, kemudian push tag versinya. GitHub Actions (`.github/workflows/release.yml`) lalu menjalankan tes, membangun `.deb` dan installer Windows, dan menerbitkannya di halaman Releases repo itu:
 
 ```bash
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 Nomor versi paket diambil dari tag, dan prosesnya terlihat di tab **Actions**. Kalau Actions dimatikan di repo itu, build sendiri lalu unggah dengan [GitHub CLI](https://cli.github.com):
 
 ```bash
-gh release create v0.2.0 dist/kcgdesk_0.2.0_amd64.deb dist/kcgdesk-setup-0.2.0.exe --title "kcgdesk 0.2.0"
+gh release create v0.3.0 dist/kcgdesk_0.3.0_amd64.deb dist/kcgdesk-setup-0.3.0.exe --title "kcgdesk 0.3.0"
 ```
 
 ## Kebutuhan
@@ -391,12 +391,15 @@ Dua tombol ikon di bar atas viewer, di dekat **Keluar** (juga ada di **Menu → 
 | Tombol | Fungsi |
 |---|---|
 | **Suara** (ikon speaker) | Suara yang sedang diputar laptop ikut terdengar di HP (Opus 96 kbps stereo; di [mode hemat](#pemakaian-data) mono 32 kbps); speaker laptop tetap bunyi. Pilihan ini diingat per perangkat. Penangkap suara di laptop hanya jalan selama ada HP yang menyalakan Suara. |
-| **Mic** (ikon mic) | Mic HP jadi mic di laptop bernama **Mic HP (kcgdesk)**. Pilih mic itu di aplikasinya (Meet, Zoom, Discord, perekam suara) atau di Settings → Sound → Input. Mic selalu mati setiap halaman viewer dibuka. Hanya satu HP yang didengar: HP yang terakhir menyalakan Mic mengambil alih. Di mode hemat, HP hampir tidak mengirim apa-apa selama kamu diam. |
+| **Mic** (ikon mic) | Mic HP jadi mic di laptop bernama **Mic HP (kcgdesk)**. Pilih mic itu di aplikasinya (Meet, Zoom, Discord, perekam suara) atau di Settings → Sound → Input. Mic selalu mati setiap halaman viewer dibuka. Hanya satu HP yang didengar: HP yang terakhir menyalakan Mic mengambil alih. Mic memakai ±36 MB per jam di Wi-Fi yang sama, dan ±18 MB di mode hemat. |
 
 - **Mic butuh HTTPS** (aturan browser). kcgdesk melayani HTTP dan HTTPS di port yang sama, jadi cukup ganti awalan alamatnya: `https://<ip-tailscale>:8090/`. Kalau Mic diketuk di halaman HTTP, viewer menjelaskan ini dan menyediakan tombol **Buka lewat HTTPS**.
 - Sertifikat HTTPS-nya dibuat sendiri oleh kcgdesk (`~/.config/kcgdesk/tls-cert.pem`), jadi browser memperingatkan bahwa sertifikatnya tidak dikenal: pilih **Lanjutan → Lanjutkan ke situs**. Bagi browser, alamat HTTPS itu situs lain, jadi password perlu dimasukkan sekali lagi di sana.
 - Peringatan itu muncul lagi sesekali, dan itu wajar: Chrome hanya mengingat pilihan **Lanjutkan ke situs** selama seminggu, dan sertifikat diganti otomatis kalau alamat laptop berubah atau masa berlakunya hampir habis. Kapan aman dilanjutkan ada di [Keamanan](#keamanan).
-- "Mic HP (kcgdesk)" tidak pernah dipilih otomatis jadi mic utama laptop. Saat HP tidak mengirim suara, isinya hening. Mic virtual ini menyesuaikan diri dengan jam HP, jadi suaranya tidak putus-putus walau dipakai lama.
+- "Mic HP (kcgdesk)" selalu ada di daftar mic selama kcgdesk jalan, berisi hening kalau HP tidak mengirim suara, dan tidak pernah dipilih otomatis jadi mic utama laptop. Pilih sekali di aplikasinya, dan pilihan itu tetap berlaku.
+- Selama Mic nyala, ikon dan slider mic tampil di menu kanan atas GNOME, di bawah slider volume. Slider itu mengatur mic utama laptop; untuk mengatur mic HP, klik panah di sampingnya lalu pilih **Mic HP (kcgdesk)**.
+- GNOME menyembunyikan slider itu selama tidak ada yang memakai mic. **Supaya selalu tampil**, jalankan `sh linux/slider-mic.sh`, lalu nyalakan ulang laptopnya atau **Log Out** dan masuk lagi (mengunci layar tidak cukup). Yang memakai paket .deb: nyalakan ulang atau **Log Out** dulu, lalu jalankan `gnome-extensions enable slider-mic@kcgdesk`. Membatalkannya: matikan **Slider mic selalu tampil** di aplikasi **Extensions**.
+- **Di sinyal yang tersendat**, suara mic ditunggu dan jedanya ditambal, bukan diputus. Penundaannya bertambah seperlunya (biasanya di bawah 0,4 detik), lalu mengecil lagi setelah jaringannya tenang. Ringkasannya ada di log setiap Mic dimatikan: `journalctl --user -u kcgdesk | grep mic:`.
 - Kalau Suara dan Mic nyala bersamaan, pakai earphone di HP supaya suara laptop tidak masuk lagi ke mic (gema).
 - Kalau browser menahan suara (aturan autoplay), muncul pesan **Ketuk layar untuk menyalakan suara**.
 - Versi Windows belum mendukung suara dan mic; tombolnya tidak muncul.
@@ -521,7 +524,7 @@ Perilaku saat GNOME menutup sesi yang sedang berjalan:
 
 ## Versi Windows
 
-kcgdesk untuk Windows 10/11 (64-bit) berupa **aplikasi di system tray** dengan installer `kcgdesk-setup-0.1.0.exe`. Viewer-nya sama persis: browser di HP lewat Tailscale, wajib password.
+kcgdesk untuk Windows 10/11 (64-bit) berupa **aplikasi di system tray** dengan installer `kcgdesk-setup-0.2.0.exe`. Viewer-nya sama persis: browser di HP lewat Tailscale, wajib password.
 
 ### Pasang
 
@@ -555,10 +558,10 @@ Uninstall lewat **Settings → Apps → kcgdesk**. Aturan firewall dan nyala oto
 
 ```bash
 sudo apt install nsis
-VERSION=0.1.0 windows/build.sh
+VERSION=0.2.0 windows/build.sh
 ```
 
-Hasilnya `dist/kcgdesk-setup-0.1.0.exe`. Skrip mengunduh FFmpeg 9.1 build *essentials* gyan.dev (versi dan SHA-256 dikunci, disimpan di `~/.cache/kcgdesk-build`), cross-compile `kcgdesk.exe` (`GOOS=windows`, tanpa cgo), lalu membungkus semuanya dengan NSIS. Ikon dibuat ulang dengan `go run windows/icons/gen.go`.
+Hasilnya `dist/kcgdesk-setup-0.2.0.exe`. Skrip mengunduh FFmpeg 9.1 build *essentials* gyan.dev (versi dan SHA-256 dikunci, disimpan di `~/.cache/kcgdesk-build`), cross-compile `kcgdesk.exe` (`GOOS=windows`, tanpa cgo), lalu membungkus semuanya dengan NSIS. Ikon dibuat ulang dengan `go run windows/icons/gen.go`.
 
 ### Batasan versi Windows
 

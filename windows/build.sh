@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Membuat installer Windows kcgdesk dari Linux: dist/kcgdesk-setup-<versi>.exe
 #
-#   VERSION=0.1.0 windows/build.sh
+#   VERSION=0.2.0 windows/build.sh
 #
 # Butuh: go, curl, unzip, sha256sum, dan makensis (sudo apt install nsis).
 # Tanpa sudo: MAKENSIS=/path/ke/makensis NSISDIR=/path/ke/share/nsis windows/build.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-0.2.0}"
 MAKENSIS="${MAKENSIS:-makensis}"
 
 # FFmpeg untuk Windows (build "essentials" dari gyan.dev): menangkap layar
@@ -27,7 +27,7 @@ if ! command -v "$MAKENSIS" >/dev/null; then
   exit 1
 fi
 if ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]]; then
-  echo "VERSION harus angka, mis. 0.1.0 (dapat: $VERSION)" >&2
+  echo "VERSION harus angka, mis. 0.2.0 (dapat: $VERSION)" >&2
   exit 1
 fi
 

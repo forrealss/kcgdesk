@@ -246,6 +246,7 @@ type logLines struct {
 	// dicatat kalau prosesnya berhenti sendiri (release), untuk mengetahui sebabnya.
 	hold bool
 	held []string
+	seen func(line string) // dipanggil untuk setiap baris yang dicatat
 }
 
 // gstDetail: "0:00:03.1 12 34 ERROR kategori berkas.c:1800:fungsi:<elemen> pesan".
@@ -315,6 +316,9 @@ func (l *logLines) Write(p []byte) (int, error) {
 		}
 		if line := strings.TrimSpace(string(l.buf[:i])); line != "" && !l.skipped(line) && !l.keep(line) {
 			log.Print(l.prefix + line)
+			if l.seen != nil {
+				l.seen(line)
+			}
 			if l.errMsg == "" && strings.HasPrefix(line, "ERROR:") {
 				l.errMsg = gstErrorText(line)
 			}
